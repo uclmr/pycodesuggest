@@ -1,7 +1,9 @@
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
+*.iml
 
 # C extensions
 *.so
@@ -60,3 +62,9 @@ target/
 
 #Ipython Notebook
 .ipynb_checkpoints
+
+#System files
+.DS_Store
+
+#IDE Files
+.idea/
