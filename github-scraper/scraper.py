@@ -37,7 +37,6 @@ class PyRepo:
         Repo.clone_from(self.clone_url, os.path.join(outputDirectory, self.name))
 
 
-
 password = getpass('GitHub password for {0}: '.format(githubUser))
 g = login(githubUser, password)
 
@@ -46,14 +45,14 @@ query = searchQuery + " language:python"
 searchResults = g.search_repositories(query, number=limit)
 
 repos = []
-if (os.path.exists(dbFile)):
+if os.path.exists(dbFile):
     infile = open(dbFile)
     repos = pickle.load(infile)
     infile.close()
 
 for result in searchResults:
     repo = PyRepo(result.repository.name, result.repository.description, result.repository.clone_url)
-    if (repo in repos):
+    if repo in repos:
         print "Skipping %s because it has already been cloned" % repo
     else:
         repo.clone()

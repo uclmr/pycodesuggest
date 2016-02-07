@@ -1,0 +1,3 @@
+[submodule "tfrnn-repo"]
+	path = tfrnn-repo
+	url = https://github.com/uclmr/tfrnn
