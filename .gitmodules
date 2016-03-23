@@ -1,3 +1,6 @@
 [submodule "tfrnn-repo"]
 	path = tfrnn-repo
 	url = https://github.com/uclmr/tfrnn
+[submodule "naga-repo"]
+	path = naga-repo
+	url = https://github.com/uclmr/naga
