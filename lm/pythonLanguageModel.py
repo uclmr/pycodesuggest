@@ -34,7 +34,7 @@ class ModelConfig(object):
     output_seq_length = 2
     hidden_size = 200
     input_size = 200
-    max_epoch = 30
+    max_epoch = 10
     keep_prob = 1.0
     batch_size = 1
     debug = True
@@ -259,7 +259,7 @@ def beam_search(session, model, token_id, state, beam_width):
     probabilities, state = session.run([model.predict, model.final_state], feed_dict)
     best_k_indices = best_k(probabilities[0], beam_width)
     for token_idx in best_k_indices:
-        probability = probabilities[token_idx]
+        probability = probabilities[0][token_idx]
         sequences.append((token_idx, probability))
 
     return sequences, state
