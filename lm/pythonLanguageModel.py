@@ -2,57 +2,68 @@ from __future__ import absolute_import
 from __future__ import division
 from __future__ import print_function
 
-import time
-
 import pyreader
-import numpy as np
 import tensorflow as tf
+import numpy as np
 
 from tensorflow.models.rnn import rnn_cell
 from tensorflow.models.rnn import seq2seq
-from tensorflow.models.rnn import rnn
+
+from naga.shared.trainer import Trainer
+from tfrnn.batcher import SimpleBatcher
+from tfrnn.hooks import SpeedHook, PerplexityHook
+from tfrnn.rnn import Encoder
+from tfrnn.util import save_model
+from tfrnn.util import load_model
+
 
 ####################################
 ########     CONFIG      ###########
 ####################################
 
-SOURCEPATH = "/Users/avishkar/pythonRepos/tensorflow"
+
+SOURCE_PATH = "/Users/avishkar/pythonRepos/tensorflow"
+DEBUG_SOURCE_PATH = "/Users/avishkar/pythonRepos/debug"
+
 
 class ModelConfig(object):
-    """Small config."""
     init_scale = 0.1
-    learning_rate = 1.0
     max_grad_norm = 5
     num_layers = 2
-    num_steps = 20
+    input_seq_length = 2
+    output_seq_length = 2
     hidden_size = 200
-    max_epoch = 4
-    max_max_epoch = 13
+    input_size = 200
+    max_epoch = 30
     keep_prob = 1.0
-    lr_decay = 0.5
-    batch_size = 20
-    vocab_size = 10000
+    batch_size = 1
+    debug = True
+    beam_width = 5
 
 ####################################
+
 
 class PyModel(object):
 
     def __init__(self, is_training, config):
         self.batch_size = batch_size = config.batch_size
-        self.num_steps = num_steps = config.num_steps
+        self.input_seq_length = input_seq_length = config.input_seq_length
+        self.output_seq_length = output_seq_length = config.output_seq_length
         size = config.hidden_size
         vocab_size = config.vocab_size
 
-        self._input_data = tf.placeholder(tf.int32, [batch_size, num_steps])
-        self._targets = tf.placeholder(tf.int32, [batch_size, num_steps])
+        self._input_data = tf.placeholder(tf.int32, [batch_size, input_seq_length], name="inputs")
+        self._targets = tf.placeholder(tf.int32, [batch_size, output_seq_length], name="targets")
 
-        lstm_cell = rnn_cell.BasicLSTMCell(size, forget_bias=1.0)
-        if is_training and config.keep_prob < 1:
-            lstm_cell = rnn_cell.DropoutWrapper(
-                    lstm_cell, output_keep_prob=config.keep_prob)
-        cell = rnn_cell.MultiRNNCell([lstm_cell] * config.num_layers)
+        def cell_factory(h):
+            if is_training and config.keep_prob < 1:
+                return rnn_cell.MultiRNNCell([rnn_cell.BasicLSTMCell(h, forget_bias=1.0)] * config.num_layers)
 
-        self._initial_state = cell.zero_state(batch_size, tf.float32)
+            return rnn_cell.MultiRNNCell([rnn_cell.DropoutWrapper(rnn_cell.BasicLSTMCell(h, forget_bias=1.0), output_keep_prob=config.keep_prob)] * config.num_layers) \
+
+        lstm = Encoder(cell_factory, config.input_size, config.hidden_size)
+
+        self._initial_state = lstm.cell.zero_state(batch_size, tf.float32)
 
         with tf.device("/cpu:0"):
             embedding = tf.get_variable("embedding", [vocab_size, size])
@@ -61,48 +72,32 @@ class PyModel(object):
         if is_training and config.keep_prob < 1:
             inputs = tf.nn.dropout(inputs, config.keep_prob)
 
-        # Simplified version of tensorflow.models.rnn.rnn.py's rnn().
-        # This builds an unrolled LSTM for tutorial purposes only.
-        # In general, use the rnn() or state_saving_rnn() from rnn.py.
-        #
-        # The alternative version of the code below is:
-        #
-        # from tensorflow.models.rnn import rnn
-        # inputs = [tf.squeeze(input_, [1])
-        #           for input_ in tf.split(1, num_steps, inputs)]
-        # outputs, state = rnn.rnn(cell, inputs, initial_state=self._initial_state)
-
-        outputs = []
-        state = self._initial_state
-        with tf.variable_scope("RNN"):
-            for time_step in range(num_steps):
-                if time_step > 0: tf.get_variable_scope().reuse_variables()
-                (cell_output, state) = cell(inputs[:, time_step, :], state)
-                outputs.append(cell_output)
-
-        #inputs = [tf.squeeze(input_, [1]) for input_ in tf.split(1, num_steps, inputs)]
-        #outputs, state = rnn.rnn(cell, inputs, initial_state=self._initial_state)
+        inputs = [tf.squeeze(input_, [1]) for input_ in tf.split(1, input_seq_length, inputs)]
+        outputs, state = lstm(inputs, self._initial_state)
 
         output = tf.reshape(tf.concat(1, outputs), [-1, size])
         softmax_w = tf.get_variable("softmax_w", [size, vocab_size])
         softmax_b = tf.get_variable("softmax_b", [vocab_size])
-        logits = tf.matmul(output, softmax_w) + softmax_b
-        loss = seq2seq.sequence_loss_by_example([logits],
+        self._logits = tf.matmul(output, softmax_w) + softmax_b
+        self._predict = tf.nn.softmax(self._logits)
+
+        self._loss = seq2seq.sequence_loss_by_example([self._logits],
                                                 [tf.reshape(self._targets, [-1])],
-                                                [tf.ones([batch_size * num_steps])],
+                                                [tf.ones([batch_size * output_seq_length])],
                                                 vocab_size)
-        self._cost = cost = tf.reduce_sum(loss) / batch_size
+
+        self._cost = cost = tf.reduce_sum(self._loss) / batch_size
         self._final_state = state
 
         if not is_training:
             return
 
-        self._lr = tf.Variable(0.0, trainable=False)
         tvars = tf.trainable_variables()
         grads, _ = tf.clip_by_global_norm(tf.gradients(cost, tvars),
                                           config.max_grad_norm)
-        optimizer = tf.train.GradientDescentOptimizer(self.lr)
-        self._train_op = optimizer.apply_gradients(zip(grads, tvars))
+
+        self._optimizer = tf.train.AdamOptimizer()
+        self._train_op = self._optimizer.apply_gradients(zip(grads, tvars))
 
     def assign_lr(self, session, lr_value):
         session.run(tf.assign(self.lr, lr_value))
@@ -128,50 +123,43 @@ class PyModel(object):
         return self._final_state
 
     @property
-    def lr(self):
-        return self._lr
-
-    @property
     def train_op(self):
         return self._train_op
 
+    @property
+    def optimizer(self):
+        return self._optimizer
 
-def run_epoch(session, m, data, eval_op, verbose=False):
-    """Runs the model on the given data."""
-    epoch_size = ((len(data) // m.batch_size) - 1) // m.num_steps
-    start_time = time.time()
-    costs = 0.0
-    iters = 0
-    state = m.initial_state.eval()
-    for step, (x, y) in enumerate(pyreader.token_iterator(data, m.batch_size,
-                                                      m.num_steps)):
-        cost, state, _ = session.run([m.cost, m.final_state, eval_op],
-                                     {m.input_data: x,
-                                      m.targets: y,
-                                      m.initial_state: state})
-        costs += cost
-        iters += m.num_steps
+    @property
+    def logits(self):
+        return self._logits
 
-        if verbose and step % (epoch_size // 10) == 10:
-            print("%.3f perplexity: %.3f speed: %.0f wps" %
-                  (step * 1.0 / epoch_size, np.exp(costs / iters),
-                   iters * m.batch_size / (time.time() - start_time)))
+    @property
+    def predict(self):
+        return self._predict
 
-    return np.exp(costs / iters)
+    @property
+    def loss(self):
+        return self._loss
 
 
-def main(unused_args):
-    raw_data = pyreader.get_data(SOURCEPATH)
-    train_data, valid_data, test_data, vocab_size = raw_data
+def train():
+    config = ModelConfig()
+
+    eval_config = ModelConfig()
+    eval_config.batch_size = 1
+
+    train_data, valid_data, test_data, vocab_size, _ = \
+        pyreader.get_data(DEBUG_SOURCE_PATH if config.debug else SOURCE_PATH, config.input_seq_length)
 
     print("Vocab size: %d" % vocab_size)
 
-    config = ModelConfig()
     config.vocab_size = vocab_size
-    eval_config = ModelConfig()
-    eval_config.batch_size = 1
-    eval_config.num_steps = 1
     eval_config.vocab_size = vocab_size
+
+    train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
+    valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
+    #test_batcher = SimpleBatcher(test_data, eval_config.batch_size, description="test")
 
     with tf.Graph().as_default(), tf.Session() as session:
         initializer = tf.random_uniform_initializer(-config.init_scale,
@@ -182,22 +170,105 @@ def main(unused_args):
             mvalid = PyModel(is_training=False, config=config)
             mtest = PyModel(is_training=False, config=eval_config)
 
-        tf.initialize_all_variables().run()
+        summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
+        hooks = [
+            SpeedHook(summary_writer, 100, config.batch_size),
+            # LossHook(summary_writer, 100),
+            PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size, config.output_seq_length, m.logits, m.initial_state, m.final_state),
+            PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size, config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
+        ]
 
-        for i in range(config.max_max_epoch):
-            lr_decay = config.lr_decay ** max(i - config.max_epoch, 0.0)
-            m.assign_lr(session, config.learning_rate * lr_decay)
+        placeholders = [m.input_data, m.targets]
+        trainer = Trainer(m.optimizer, config.max_epoch, hooks, m.initial_state, m.final_state, m.train_op)
+        trainer(train_batcher, placeholders=placeholders, loss=m.loss, model=m.logits, session=session)
 
-            print("Epoch: %d Learning rate: %.3f" % (i + 1, session.run(m.lr)))
-            train_perplexity = run_epoch(session, m, train_data, m.train_op, verbose=True)
-            print("Epoch: %d Train Perplexity: %.3f" % (i + 1, train_perplexity))
-            valid_perplexity = run_epoch(session, mvalid, valid_data, tf.no_op())
-            print("Epoch: %d Valid Perplexity: %.3f" % (i + 1, valid_perplexity))
+        saver = tf.train.Saver(tf.trainable_variables())
+        print("Saving model...")
+        save_model(saver, session, './out/model/', m.predict, None)
 
-        test_perplexity = run_epoch(session, mtest, test_data, tf.no_op())
-        print("Test Perplexity: %.3f" % test_perplexity)
+
+def best_k(np_array, k):
+    indices = np.argpartition(np_array, -k)[-k:]
+    return indices[np.argsort(np_array[indices])]
+
+
+def test():
+
+    config = ModelConfig()
+    config.batch_size = 1
+    config.input_seq_length = 1
+    config.output_seq_length = 1
+
+    data, _, _, vocab_size, word_to_id = pyreader.get_data(DEBUG_SOURCE_PATH if config.debug else SOURCE_PATH, config.input_seq_length)
+    inv_map = {v: k for k, v in word_to_id.items()}
+
+    config.vocab_size = vocab_size
+    # batcher = SimpleBatcher(data, config.batch_size, description="train")
+
+    with tf.Graph().as_default(), tf.Session() as session:
+        initializer = tf.random_uniform_initializer(-config.init_scale,
+                                                    config.init_scale)
+
+        with tf.variable_scope("model", reuse=None, initializer=initializer):
+            model = PyModel(is_training=False, config=config)
+
+        init = tf.initialize_all_variables()
+        session.run(init)
+
+        state = session.run(model.initial_state)
+
+        load_model(session,  './out/model/latest/')
+
+        # Perplexity will only work when input_seq_length = output_seq_length
+        # summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
+        # perplexity = PerplexityHook(summary_writer, batcher, [model.input_data], config.batch_size, config.vocab_size,
+        #                            config.output_seq_length, model.logits, model.initial_state, model.final_state)
+
+        # perplexity(session, 1, 0, model, None)
+
+        output = ['class']
+        # for i in range(0, 100):
+        # tokens_to_predict = 3
+        # output.append(inv_map[np.argmax(probabilities, axis=1)[0]])
+
+        token_id = word_to_id[output[-1]]
+        sequences, state = beam_search(session, model, token_id, state, config.beam_width)
+        for token_idx, probability in sequences:
+            sequences_from_token, state_from_token = beam_search(session, model, token_idx, state, config.beam_width)
+            # Progress recursively
+
+        print(" ".join(output))
+
+        # Beam search - to generate a sequence of n tokens:
+        # Sequences = []
+        # For i = 1 to n:
+        #   Get P(token_t+i | token_1,...,token_t+i-1)
+        #   Get top k tokens
+        #   For j = 1 to k:
+        #
+        # generate distribution over next token, find top k tokens with their probabilities
+        #
+
+
+def beam_search(session, model, token_id, state, beam_width):
+    feed_dict = {
+        model.input_data: np.array([np.array([token_id])]),
+        model.initial_state: state
+    }
+    sequences = []
+    probabilities, state = session.run([model.predict, model.final_state], feed_dict)
+    best_k_indices = best_k(probabilities[0], beam_width)
+    for token_idx in best_k_indices:
+        probability = probabilities[token_idx]
+        sequences.append((token_idx, probability))
+
+    return sequences, state
 
 
 if __name__ == "__main__":
-    tf.app.run()
+    train()
+    test()
+
+
+
 

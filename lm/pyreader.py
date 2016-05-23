@@ -10,11 +10,12 @@ def _read_data(path):
     python_files = [y for x in os.walk(path) for y in glob(os.path.join(x[0], '*.py'))]
 
     tokens = []
-    for filename in python_files:
+    for filename in python_files[:25]:
         f = open(filename)
         tokens.extend(tokenize.generate_tokens(f.readline))
 
-    return [tokenVal for tokenType, tokenVal, _, _, _ in tokens if tokenType != tokenize.COMMENT]
+    return [tokenVal for tokenType, tokenVal, _, _, _ in tokens
+            if tokenType != tokenize.COMMENT]
 
 
 def _build_vocab(data):
@@ -27,43 +28,32 @@ def _build_vocab(data):
     return word_to_id
 
 
-def get_data(path):
-    train_proportion = 0.6
-    valid_proportion = 0.2
+def get_data(path, seq_length, char_level=0, train_proportion=0.6, valid_proportion=0.2):
+    raw_data = _read_data(path)
+    if char_level == 1:
+        raw_data = [char for token in raw_data for char in list(token)]
 
-    data = _read_data(path)
+    word_to_id = _build_vocab(raw_data)
+    all_data = [word_to_id[word] for word in raw_data]
+    vocab = set(all_data)
+    vocab_size = len(vocab)
 
-    word_to_id = _build_vocab(data)
-    all_data = [word_to_id[word] for word in data]
+    num_sequences = len(all_data) // seq_length
+    input_data = np.zeros([num_sequences, seq_length])
+    targets = np.zeros([num_sequences, seq_length])
 
-    train_split = int(len(all_data)*train_proportion)
-    valid_split = int(train_split + len(all_data)*valid_proportion)
+    for i in range(0, num_sequences-1):
+        x = all_data[i*seq_length:(i+1)*seq_length]
+        y = all_data[i*seq_length+1:(i+1)*seq_length+1]
+        input_data[i,:] = x
+        targets[i,:] = y
 
-    train_data = all_data[:train_split]
-    valid_data = all_data[train_split+1:valid_split]
-    test_data = all_data[valid_split+1:]
+    train_split = int(len(input_data)*train_proportion)
+    valid_split = int(train_split + len(input_data)*valid_proportion)
 
-    vocab_length = len(word_to_id)
-    return train_data, valid_data, test_data, vocab_length
+    train_data = np.array([input_data[:train_split], targets[:train_split]])
+    valid_data = np.array([input_data[train_split+1:valid_split], targets[train_split+1:valid_split]])
+    test_data = np.array([input_data[valid_split+1:], targets[valid_split+1:]])
 
-
-def token_iterator(raw_data, batch_size, num_steps):
-    raw_data = np.array(raw_data, dtype=np.int32)
-
-    data_len = len(raw_data)
-    batch_len = data_len // batch_size
-    data = np.zeros([batch_size, batch_len], dtype=np.int32)
-    for i in range(batch_size):
-        data[i] = raw_data[batch_len * i:batch_len * (i + 1)]
-
-    epoch_size = (batch_len - 1) // num_steps
-
-    if epoch_size == 0:
-        raise ValueError("epoch_size == 0, decrease batch_size or num_steps")
-
-    for i in range(epoch_size):
-        x = data[:, i*num_steps:(i+1)*num_steps]
-        y = data[:, i*num_steps+1:(i+1)*num_steps+1]
-        yield (x, y)
-
+    return train_data, valid_data, test_data, vocab_size, word_to_id
 

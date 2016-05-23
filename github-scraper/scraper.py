@@ -2,18 +2,24 @@ from github3 import login, GitHub
 from getpass import getpass
 import pickle
 import os
-from git import Repo
+from PyRepo import PyRepo
+import time
 
 
 #################################################
-##########         CONFIG           #############
+#                  CONFIG                       #
 #################################################
 
-outputDirectory = "/Users/avishkar/pythonRepos"
+# mode can be "new" or "recreate" - new creates a new corpus using the search criteria specified
+# recreate will recreate a corpus from the provided dbFile
+mode = "new"
+outputDirectory = "/Volumes/SAMSUNG/pythonRepos"
 dbFile = "cloned_repos.dat"
-limit = 5
+limit = 1000
 githubUser = "avishkar58"
-searchQuery = "neural network"
+searchQuery = ""
+min_stars = 100
+language = "python"
 
 #################################################
 
@@ -21,28 +27,8 @@ searchQuery = "neural network"
 os.chdir(outputDirectory)
 
 
-class PyRepo:
-    def __init__(self, name, description, clone_url):
-        self.name = name
-        self.description = description
-        self.clone_url = clone_url
-
-    def __str__(self):
-        return self.name
-
-    def __eq__(self, other):
-        return self.clone_url == other.clone_url
-
-    def clone(self):
-        Repo.clone_from(self.clone_url, os.path.join(outputDirectory, self.name))
-
-
 password = getpass('GitHub password for {0}: '.format(githubUser))
 g = login(githubUser, password)
-
-query = searchQuery + " language:python"
-
-searchResults = g.search_repositories(query, number=limit)
 
 repos = []
 if os.path.exists(dbFile):
@@ -50,19 +36,42 @@ if os.path.exists(dbFile):
     repos = pickle.load(infile)
     infile.close()
 
-for result in searchResults:
-    repo = PyRepo(result.repository.name, result.repository.description, result.repository.clone_url)
-    if repo in repos:
-        print "Skipping %s because it has already been cloned" % repo
-    else:
-        repo.clone()
-        repos.append(repo)
-        print "Cloned %s" % repo
+if mode == "new":
+    query = searchQuery + (" " if len(searchQuery) > 0 else "") + "stars:>" + str(min_stars) + " language:" + language
 
-outfile = open(dbFile, "w")
-pickle.dump(repos, outfile)
-outfile.close()
+    searchResults = g.search_repositories(query, number=limit, sort="forks")
 
+    for result in searchResults:
+        name = result.repository.name
+        full_name = result.repository.full_name
+        description = result.repository.description
+        clone_url = result.repository.clone_url
+        num_stars = result.repository.watchers
+        num_forks = result.repository.forks_count
+        created_at = result.repository.created_at
+        pushed_at = result.repository.pushed_at
+
+        repo = PyRepo(name, full_name, description, clone_url, time.time(), num_stars, num_forks, created_at, pushed_at)
+        if repo in repos:
+            print "Skipping %s because it has already been cloned" % repo
+        else:
+            try:
+                repo.clone(outputDirectory)
+                repos.append(repo)
+                print "Cloned %s" % repo.details()
+
+                outfile = open(dbFile, "w")
+                pickle.dump(repos, outfile)
+                outfile.close()
+
+            except Exception, e:
+                print "Failed to clone %s due to %s" % (repo, e)
+
+
+if mode == "recreate":
+    for repo in repos:
+        repo.checkout(outputDirectory)
+        print "Checked out: %s" % repo.details()
 
 
 
