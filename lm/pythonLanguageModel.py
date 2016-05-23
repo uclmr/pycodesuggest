@@ -16,14 +16,15 @@ from tfrnn.rnn import Encoder
 from tfrnn.util import save_model
 from tfrnn.util import load_model
 
+flags = tf.flags
+
+flags.DEFINE_string("data_path", "/Users/avishkar/pythonRepos/debug", "data_path")
+
+FLAGS = flags.FLAGS
 
 ####################################
 ########     CONFIG      ###########
 ####################################
-
-
-SOURCE_PATH = "/Users/avishkar/pythonRepos/tensorflow"
-DEBUG_SOURCE_PATH = "/Users/avishkar/pythonRepos/debug"
 
 
 class ModelConfig(object):
@@ -143,14 +144,14 @@ class PyModel(object):
         return self._loss
 
 
-def train():
+def train(data_path):
     config = ModelConfig()
 
     eval_config = ModelConfig()
     eval_config.batch_size = 1
 
     train_data, valid_data, test_data, vocab_size, _ = \
-        pyreader.get_data(DEBUG_SOURCE_PATH if config.debug else SOURCE_PATH, config.input_seq_length)
+        pyreader.get_data(data_path, config.input_seq_length)
 
     print("Vocab size: %d" % vocab_size)
 
@@ -192,14 +193,14 @@ def best_k(np_array, k):
     return indices[np.argsort(np_array[indices])]
 
 
-def test():
+def test(data_path):
 
     config = ModelConfig()
     config.batch_size = 1
     config.input_seq_length = 1
     config.output_seq_length = 1
 
-    data, _, _, vocab_size, word_to_id = pyreader.get_data(DEBUG_SOURCE_PATH if config.debug else SOURCE_PATH, config.input_seq_length)
+    data, _, _, vocab_size, word_to_id = pyreader.get_data(data_path, config.input_seq_length)
     inv_map = {v: k for k, v in word_to_id.items()}
 
     config.vocab_size = vocab_size
@@ -266,8 +267,8 @@ def beam_search(session, model, token_id, state, beam_width):
 
 
 if __name__ == "__main__":
-    train()
-    test()
+    train(FLAGS.data_path)
+    test(FLAGS.data_path)
 
 
 
