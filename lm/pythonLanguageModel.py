@@ -9,6 +9,7 @@ import numpy as np
 from tensorflow.models.rnn import rnn_cell
 from tensorflow.models.rnn import seq2seq
 
+from BeamSearchTree import BeamSearchTreeNode
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import SimpleBatcher
 from tfrnn.hooks import SpeedHook, PerplexityHook
@@ -39,7 +40,7 @@ class ModelConfig(object):
     keep_prob = 1.0
     batch_size = 1
     debug = True
-    beam_width = 5
+    beam_width = 2
 
 ####################################
 
@@ -232,38 +233,58 @@ def test(data_path):
         # tokens_to_predict = 3
         # output.append(inv_map[np.argmax(probabilities, axis=1)[0]])
 
-        token_id = word_to_id[output[-1]]
-        sequences, state = beam_search(session, model, token_id, state, config.beam_width)
-        for token_idx, probability in sequences:
-            sequences_from_token, state_from_token = beam_search(session, model, token_idx, state, config.beam_width)
-            # Progress recursively
+        tokens_to_predict = 3
 
-        print(" ".join(output))
+        tree = BeamSearchTreeNode(word_to_id[output[-1]], state, 1)
+        tree = beam_search(session, model, tree, config.beam_width, tokens_to_predict)
+        path = find_path(tree)
+        tokens = [inv_map[token_id] for token_id in path]
 
-        # Beam search - to generate a sequence of n tokens:
-        # Sequences = []
-        # For i = 1 to n:
-        #   Get P(token_t+i | token_1,...,token_t+i-1)
-        #   Get top k tokens
-        #   For j = 1 to k:
-        #
-        # generate distribution over next token, find top k tokens with their probabilities
-        #
+        output.extend(tokens)
+
+        print(" ".join(tokens))
 
 
-def beam_search(session, model, token_id, state, beam_width):
-    feed_dict = {
-        model.input_data: np.array([np.array([token_id])]),
-        model.initial_state: state
-    }
-    sequences = []
-    probabilities, state = session.run([model.predict, model.final_state], feed_dict)
-    best_k_indices = best_k(probabilities[0], beam_width)
-    for token_idx in best_k_indices:
-        probability = probabilities[0][token_idx]
-        sequences.append((token_idx, probability))
+def find_path(tree):
 
-    return sequences, state
+    paths = []
+
+    def search_tree(path, node, path_prob):
+        if not node.children:
+            paths.append((path, path_prob))
+        else:
+            for child in node.children:
+                search_tree(path + [child.token_id], child, path_prob + np.log(child.probability))
+
+    search_tree([], tree, 0)
+    max_path = max(paths, key=lambda x: x[1])[0]
+
+    return max_path
+
+
+def beam_search(session, model, root, beam_width, depth):
+
+    def beam(tree_node):
+        feed_dict = {
+            model.input_data: np.array([np.array([tree_node.token_id])]),
+            model.initial_state: tree_node.state
+        }
+
+        probabilities, state = session.run([model.predict, model.final_state], feed_dict)
+        best_k_indices = best_k(probabilities[0], beam_width)
+        for token_idx in best_k_indices:
+            probability = probabilities[0][token_idx]
+            tree_node.add_child(BeamSearchTreeNode(token_idx, state, probability))
+
+    def beam_search_recursive(tree, current_depth):
+        if current_depth < depth:
+            for child in tree.children:
+                beam(child)
+                beam_search_recursive(child, current_depth+1)
+
+    beam(root)
+    beam_search_recursive(root, 1)
+    return root
 
 
 if __name__ == "__main__":
