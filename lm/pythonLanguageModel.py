@@ -40,7 +40,7 @@ class ModelConfig(object):
     input_size = 200
     max_epoch = 15
     keep_prob = 1.0
-    batch_size = 1
+    batch_size = 100
     debug = True
     beam_width = 3
 
