@@ -2,15 +2,15 @@ import tokenize
 import os
 import collections
 import numpy as np
-from glob import glob
 
 
 # Reads and tokensises all python files in the given path
-def _read_data(path):
-    python_files = [y for x in os.walk(path) for y in glob(os.path.join(x[0], '*.py'))]
+def _read_data(path, listfile):
+    with open(listfile) as f:
+        python_files = [os.path.join(path, x) for x in f.read().splitlines()]
 
     tokens = []
-    for filename in python_files[:25]:
+    for filename in python_files:
         f = open(filename)
         tokens.extend(tokenize.generate_tokens(f.readline))
 
@@ -28,15 +28,15 @@ def _build_vocab(data):
     return word_to_id
 
 
-def get_data(path, seq_length, char_level=0, train_proportion=0.6, valid_proportion=0.2):
-    raw_data = _read_data(path)
+def get_data(path, listfile, seq_length, word_to_id=None, char_level=0):
+    raw_data = _read_data(path, listfile)
     if char_level == 1:
         raw_data = [char for token in raw_data for char in list(token)]
 
-    word_to_id = _build_vocab(raw_data)
+    if word_to_id is None:
+        word_to_id = _build_vocab(raw_data)
+
     all_data = [word_to_id[word] for word in raw_data]
-    vocab = set(all_data)
-    vocab_size = len(vocab)
 
     num_sequences = len(all_data) // seq_length
     input_data = np.zeros([num_sequences, seq_length])
@@ -45,15 +45,9 @@ def get_data(path, seq_length, char_level=0, train_proportion=0.6, valid_proport
     for i in range(0, num_sequences-1):
         x = all_data[i*seq_length:(i+1)*seq_length]
         y = all_data[i*seq_length+1:(i+1)*seq_length+1]
-        input_data[i,:] = x
-        targets[i,:] = y
+        input_data[i, :] = x
+        targets[i, :] = y
 
-    train_split = int(len(input_data)*train_proportion)
-    valid_split = int(train_split + len(input_data)*valid_proportion)
-
-    train_data = np.array([input_data[:train_split], targets[:train_split]])
-    valid_data = np.array([input_data[train_split+1:valid_split], targets[train_split+1:valid_split]])
-    test_data = np.array([input_data[valid_split+1:], targets[valid_split+1:]])
-
-    return train_data, valid_data, test_data, vocab_size, word_to_id
+    data = np.array([input_data, targets])
+    return data, word_to_id
 
