@@ -12,11 +12,11 @@ def _read_data(path, listfile):
 
     tokens = []
     for filename in python_files:
-        f = open(filename)
         try:
+            f = open(filename)
             tokens.extend(tokenize.generate_tokens(f.readline))
         except:
-            print("Error when tokenizing %s: %s" % (filename, sys.exc_info()))
+            print("Error when tokenizing %s: %s" % (filename, sys.exc_info()[0]))
 
     return [tokenVal for tokenType, tokenVal, _, _, _ in tokens
             if tokenType != tokenize.COMMENT]
