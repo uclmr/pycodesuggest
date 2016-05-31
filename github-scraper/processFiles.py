@@ -1,6 +1,7 @@
 import os
 from glob import iglob
 import hashlib
+import sys
 
 train_proportion = 0.5
 valid_proportion = 0.2
@@ -21,13 +22,13 @@ def split_files():
     train_split = int(len(python_files) * train_proportion)
     valid_split = train_split + int(len(python_files) * valid_proportion)
     for project in python_files[:train_split]:
-        train_files.extend(project[1])
+        train_files.extend([f[len(path)+1:] for f in project[1]])
 
     for project in python_files[train_split:valid_split]:
-        valid_files.extend(project[1])
+        valid_files.extend([f[len(path)+1:] for f in project[1]])
 
     for project in python_files[valid_split:]:
-        test_files.extend(project[1])
+        test_files.extend([f[len(path)+1:] for f in project[1]])
 
     def write_to_file(fname, lst):
         with open(os.path.join(path, fname), "w") as write_file:
@@ -37,6 +38,30 @@ def split_files():
     write_to_file("train_files.txt", train_files)
     write_to_file("valid_files.txt", valid_files)
     write_to_file("test_files.txt", test_files)
+
+
+def corpus_stats():
+    def stats(description, base_path, list_file):
+        line_count = 0
+        with open(os.path.join(base_path, list_file)) as l:
+            files = l.readlines()
+            file_count = len(files)
+            for file in files:
+                try:
+                    f = open(os.path.join(base_path, file.strip()))
+                    line_count += len(f.readlines())
+                    f.close()
+                except:
+                    print("Skipping file %s due to %s" % (file, sys.exc_info()[0]))
+
+        print("Statistics for %s" % description)
+        print("File count: %d" % file_count)
+        print("Line count: %d" % line_count)
+        print("---------------------------")
+
+    stats("Train", path, "train_files.txt")
+    stats("Valid", path, "valid_files.txt")
+    stats("Test", path, "test_files.txt")
 
 
 def check_duplicates():
@@ -69,8 +94,10 @@ def check_duplicates():
     else:
         print('No duplicate files found.')
 
+
 if __name__ == "__main__":
     split_files()
+    corpus_stats()
 
 
 

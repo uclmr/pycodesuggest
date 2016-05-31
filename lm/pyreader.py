@@ -2,6 +2,7 @@ import tokenize
 import os
 import collections
 import numpy as np
+import sys
 
 
 # Reads and tokensises all python files in the given path
@@ -12,7 +13,10 @@ def _read_data(path, listfile):
     tokens = []
     for filename in python_files:
         f = open(filename)
-        tokens.extend(tokenize.generate_tokens(f.readline))
+        try:
+            tokens.extend(tokenize.generate_tokens(f.readline))
+        except:
+            print("Error when tokenizing %s: %s" % (filename, sys.exc_info()))
 
     return [tokenVal for tokenType, tokenVal, _, _, _ in tokens
             if tokenType != tokenize.COMMENT]
@@ -36,7 +40,7 @@ def get_data(path, listfile, seq_length, word_to_id=None, char_level=0):
     if word_to_id is None:
         word_to_id = _build_vocab(raw_data)
 
-    all_data = [word_to_id[word] for word in raw_data]
+    all_data = [word_to_id.get(word, 0) for word in raw_data]
 
     num_sequences = len(all_data) // seq_length
     input_data = np.zeros([num_sequences, seq_length])
