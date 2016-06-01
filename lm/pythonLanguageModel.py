@@ -35,8 +35,8 @@ class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    input_seq_length = 20
-    output_seq_length = 20
+    input_seq_length = 10
+    output_seq_length = 10
     hidden_size = 200
     input_size = 200
     max_epoch = 50
