@@ -7,6 +7,7 @@ import tensorflow as tf
 import numpy as np
 import pickle
 import os
+import sys
 
 from BeamSearchTree import BeamSearchTreeNode
 from naga.shared.trainer import Trainer
@@ -34,12 +35,12 @@ class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    input_seq_length = 2
-    output_seq_length = 2
+    input_seq_length = 20
+    output_seq_length = 20
     hidden_size = 200
     input_size = 200
-    max_epoch = 15
-    keep_prob = 1.0
+    max_epoch = 50
+    keep_prob = 0.9
     batch_size = 100
     debug = True
     beam_width = 3
@@ -61,6 +62,7 @@ def train(data_path):
 
     vocab_size = len(word_to_id)
     print("Vocab size: %d" % vocab_size)
+    sys.stdout.flush()
 
     config.vocab_size = vocab_size
     eval_config.vocab_size = vocab_size
