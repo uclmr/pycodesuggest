@@ -62,7 +62,7 @@ def train(data_path):
 
     vocab_size = len(word_to_id)
     print("Vocab size: %d" % vocab_size)
-    sys.stdout.flush()
+    #sys.stdout.flush()
 
     config.vocab_size = vocab_size
     eval_config.vocab_size = vocab_size
