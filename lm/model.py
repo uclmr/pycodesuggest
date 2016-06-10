@@ -19,14 +19,14 @@ class Model(object):
         size = config.hidden_size
         vocab_size = config.vocab_size
 
-        self._input_data = tf.placeholder(tf.int32, [batch_size, input_seq_length], name="inputs")
-        self._targets = tf.placeholder(tf.int32, [batch_size, output_seq_length], name="targets")
+        input_data = self._input_data = tf.placeholder(tf.int32, [batch_size, input_seq_length], name="inputs")
+        targets = self._targets = tf.placeholder(tf.int32, [batch_size, output_seq_length], name="targets")
 
         def cell_factory(h):
             if is_training and config.keep_prob < 1:
-                return rnn_cell.MultiRNNCell([rnn_cell.BasicLSTMCell(h, forget_bias=1.0)] * config.num_layers)
+                return rnn_cell.MultiRNNCell([rnn_cell.DropoutWrapper(rnn_cell.BasicLSTMCell(h, forget_bias=1.0), output_keep_prob=config.keep_prob)] * config.num_layers)
 
-            return rnn_cell.MultiRNNCell([rnn_cell.DropoutWrapper(rnn_cell.BasicLSTMCell(h, forget_bias=1.0), output_keep_prob=config.keep_prob)] * config.num_layers)
+            return rnn_cell.MultiRNNCell([rnn_cell.BasicLSTMCell(h, forget_bias=1.0)] * config.num_layers)
 
         lstm = Encoder(cell_factory, config.input_size, config.hidden_size)
 
@@ -34,7 +34,7 @@ class Model(object):
 
         with tf.device("/cpu:0"):
             embedding = tf.get_variable("embedding", [vocab_size, size])
-            inputs = tf.nn.embedding_lookup(embedding, self._input_data)
+            inputs = tf.nn.embedding_lookup(embedding, input_data)
 
         if is_training and config.keep_prob < 1:
             inputs = tf.nn.dropout(inputs, config.keep_prob)
@@ -49,9 +49,9 @@ class Model(object):
         self._predict = tf.nn.softmax(self._logits)
 
         self._loss = seq2seq.sequence_loss_by_example([self._logits],
-                                                      [tf.reshape(self._targets, [-1])],
+                                                      [tf.reshape(targets, [-1])],
                                                       [tf.ones([batch_size * output_seq_length])],
-                                                      vocab_size)
+                                                      average_across_timesteps=True)
 
         self._cost = cost = tf.reduce_sum(self._loss) / batch_size
         self._final_state = state

@@ -7,6 +7,7 @@ import tensorflow as tf
 import pickle
 import os
 import sys
+import time
 
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import SimpleBatcher
@@ -26,6 +27,7 @@ flags.DEFINE_boolean("debug", False, "Use debug config")
 
 FLAGS = flags.FLAGS
 
+
 ####################################
 ########     CONFIG      ###########
 ####################################
@@ -43,7 +45,8 @@ class ModelConfig(object):
     keep_prob = 0.9
     batch_size = 200
     beam_width = 3
-    oov_prob = 0.8
+    oov_threshold = 1
+    oov_prob = 1
 
 
 class DebugConfig(object):
@@ -58,17 +61,20 @@ class DebugConfig(object):
     keep_prob = 0.9
     batch_size = 10
     beam_width = 3
+    oov_threshold = 1
     oov_prob = 0.5
+
 
 ####################################
 
-
 def train(data_path, config):
+    t0 = time.time()
+
     train_path = os.path.join(data_path, "train_files.txt")
     valid_path = os.path.join(data_path, "valid_files.txt")
 
     train_raw = pyreader.read_data(data_path, train_path)
-    word_to_id = pyreader.build_vocab(train_raw, config.oov_prob)
+    word_to_id = pyreader.build_vocab(train_raw, config.oov_prob, config.oov_threshold)
     train_data = pyreader.get_data(train_raw, config.input_seq_length, word_to_id)
 
     valid_raw = pyreader.read_data(data_path, valid_path)
@@ -79,6 +85,9 @@ def train(data_path, config):
     sys.stdout.flush()
 
     config.vocab_size = vocab_size
+
+    data_diff = time.time() - t0
+    print("Time to read data: %s" % str(data_diff))
 
     train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
     valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
@@ -95,8 +104,10 @@ def train(data_path, config):
         hooks = [
             SpeedHook(summary_writer, 100, config.batch_size),
             # LossHook(summary_writer, 100),
-            PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size, config.output_seq_length, m.logits, m.initial_state, m.final_state),
-            PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size, config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
+            PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size,
+                           config.output_seq_length, m.logits, m.initial_state, m.final_state),
+            PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
+                           config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
         ]
 
         placeholders = [m.input_data, m.targets]
@@ -107,9 +118,11 @@ def train(data_path, config):
         print("Saving model...")
         save_model(saver, session, './out/model/', m.predict, config, word_to_id)
 
+    total_diff = time.time() - t0
+    print("Total time: %s" % str(total_diff))
+
 
 def test(data_path, config):
-
     model_path = './out/model/latest/'
 
     config.batch_size = 100
@@ -141,17 +154,17 @@ def test(data_path, config):
         perplexity = PerplexityHook(summary_writer, batcher, [model.input_data], config.batch_size, config.vocab_size,
                                     config.output_seq_length, model.logits, model.initial_state, model.final_state)
 
-        #perplexity(session, 1, 0, model, None)
+        # perplexity(session, 1, 0, model, None)
 
         tokens_to_predict = 10
         k = 5
 
         calc_k_accuracy(batcher, model, config, session, k)
 
-        #beamsearch = BeamSearch(model, config.beam_width, tokens_to_predict)
-        #paths = beamsearch.beam_search_k(session, word_to_id['class'], state, k)
+        # beamsearch = BeamSearch(model, config.beam_width, tokens_to_predict)
+        # paths = beamsearch.beam_search_k(session, word_to_id['class'], state, k)
 
-        #for path in paths:
+        # for path in paths:
         #    tokens = [inv_map[token_id] for token_id in path]
         #    print(" ".join(tokens))
 
@@ -191,7 +204,3 @@ if __name__ == "__main__":
 
     if not FLAGS.train and not FLAGS.test:
         print("Neither train nor test has been specified, so not running anything")
-
-
-
-
