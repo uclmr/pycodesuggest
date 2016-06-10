@@ -135,7 +135,7 @@ def train(data_path, config):
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
-        save_model(saver, session, './out/model/', m.predict, config, word_to_id)
+        save_model(saver, session, './out/model/', m.predict, config)
 
     total_diff = time.time() - t0
     print("Total time: %s" % str(total_diff))
