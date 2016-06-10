@@ -10,27 +10,25 @@ number_token = "§NUM§"
 
 
 # Reads and tokensises all python files in the given path
-def read_data(path, listfile, char_level=0):
+def read_data(path, listfile, word_to_id=None):
     with open(listfile) as f:
         python_files = [os.path.join(path, x) for x in f.read().splitlines()]
 
-    tokens = []
+    mapping = (lambda x: x) if word_to_id is None else (lambda x: word_to_id.get(x, 0))
+
+    data = []
     for filename in python_files:
         try:
             f = open(filename)
-            tokens.extend(tokenize.generate_tokens(f.readline))
+            tokens = tokenize.generate_tokens(f.readline)
+            data.extend([mapping(preprocess(tokenType, tokenVal)) for tokenType, tokenVal, _, _, _ in tokens
+                             if tokenType != tokenize.COMMENT and
+                             not tokenVal.startswith("'''") and
+                             not tokenVal.startswith('"""')])
         except:
             print("Error when tokenizing %s: %s" % (filename, sys.exc_info()[0]))
 
-    raw_data = [preprocess(tokenType, tokenVal) for tokenType, tokenVal, _, _, _ in tokens
-                if tokenType != tokenize.COMMENT and
-                not tokenVal.startswith("'''") and
-                not tokenVal.startswith('"""')]
-
-    if char_level == 1:
-        raw_data = [char for token in raw_data for char in list(token)]
-
-    return raw_data
+    return data
 
 
 def preprocess(tokentype, tokenval):
@@ -53,8 +51,8 @@ def build_vocab(data, oov_prob, oov_threshold):
     return word_to_id
 
 
-def get_data(raw_data, seq_length, word_to_id):
-    all_data = [word_to_id.get(word, 0) for word in raw_data]
+def get_data(path, listfile, seq_length, word_to_id):
+    all_data = read_data(path, listfile, word_to_id)
 
     num_sequences = len(all_data) // seq_length
     input_data = np.zeros([num_sequences, seq_length]).astype("int32")

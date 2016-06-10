@@ -23,6 +23,7 @@ flags = tf.flags
 flags.DEFINE_string("data_path", "/Users/avishkar/pythonRepos", "data path")
 flags.DEFINE_boolean("train", False, "train the model")
 flags.DEFINE_boolean("test", False, "test the model")
+flags.DEFINE_boolean("preprocess", False, "Proprocess data")
 flags.DEFINE_boolean("debug", False, "Use debug config")
 
 FLAGS = flags.FLAGS
@@ -47,6 +48,7 @@ class ModelConfig(object):
     beam_width = 3
     oov_threshold = 1
     oov_prob = 1
+    debug = False
 
 
 class DebugConfig(object):
@@ -63,22 +65,36 @@ class DebugConfig(object):
     beam_width = 3
     oov_threshold = 1
     oov_prob = 0.5
+    debug = True
 
 
 ####################################
-
 def train(data_path, config):
     t0 = time.time()
 
     train_path = os.path.join(data_path, "train_files.txt")
     valid_path = os.path.join(data_path, "valid_files.txt")
+    word_to_id_path = os.path.join(data_path, "mapping.map")
+    with open(word_to_id_path, "rb") as f:
+        word_to_id = pickle.load(f)
 
-    train_raw = pyreader.read_data(data_path, train_path)
-    word_to_id = pyreader.build_vocab(train_raw, config.oov_prob, config.oov_threshold)
-    train_data = pyreader.get_data(train_raw, config.input_seq_length, word_to_id)
+    train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
 
-    valid_raw = pyreader.read_data(data_path, valid_path)
-    valid_data = pyreader.get_data(valid_raw, config.input_seq_length, word_to_id)
+    total_memory = 0
+    if config.debug:
+        from pympler import asizeof
+        word_to_id_size = asizeof.asizeof(word_to_id)/1000000.0
+        train_data_size = asizeof.asizeof(train_data)/1000000.0
+        print("Size of word_to_id %dmb" % word_to_id_size)
+        print("Size of train_data %dmb" % train_data_size)
+        total_memory += word_to_id_size + train_data_size
+
+    valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
+
+    if config.debug:
+        valid_data_size = asizeof.asizeof(valid_data)/1000000.0
+        print("Size of valid_data %dmb" % valid_data_size)
+        total_memory += valid_data_size
 
     vocab_size = len(word_to_id)
     print("Vocab size: %d" % vocab_size)
@@ -88,6 +104,8 @@ def train(data_path, config):
 
     data_diff = time.time() - t0
     print("Time to read data: %s" % str(data_diff))
+    if config.debug:
+        print("Data memory usage: %f" % total_memory)
 
     train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
     valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
@@ -111,6 +129,7 @@ def train(data_path, config):
         ]
 
         placeholders = [m.input_data, m.targets]
+
         trainer = Trainer(m.optimizer, config.max_epoch, hooks, m.initial_state, m.final_state, m.train_op)
         trainer(train_batcher, placeholders=placeholders, loss=m.loss, model=m.logits, session=session)
 
@@ -193,6 +212,17 @@ def calc_k_accuracy(batcher, model, config, session, k):
     print("Accuracy: %f" % (float(correct) / total))
 
 
+def preprocess(data_path, config):
+    train_path = os.path.join(data_path, "train_files.txt")
+    train_raw = pyreader.read_data(data_path, train_path)
+    word_to_id = pyreader.build_vocab(train_raw, config.oov_prob, config.oov_threshold)
+    outpath = os.path.join(data_path, "mapping.map")
+    with open(outpath, "wb") as f:
+        pickle.dump(word_to_id, f)
+
+    print("Generated file %s" % outpath)
+
+
 if __name__ == "__main__":
     config = DebugConfig() if FLAGS.debug else ModelConfig()
 
@@ -202,5 +232,8 @@ if __name__ == "__main__":
     if FLAGS.test:
         test(FLAGS.data_path, config)
 
-    if not FLAGS.train and not FLAGS.test:
-        print("Neither train nor test has been specified, so not running anything")
+    if FLAGS.preprocess:
+        preprocess(FLAGS.data_path, config)
+
+    if not FLAGS.train and not FLAGS.test and not FLAGS.preprocess:
+        print("Neither train, test nor preprocess has been specified, so not running anything")
