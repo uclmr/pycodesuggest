@@ -38,15 +38,15 @@ class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    input_seq_length = 50
-    output_seq_length = 50
+    input_seq_length = 25
+    output_seq_length = 25
     hidden_size = 200
     input_size = 200
     max_epoch = 50
     keep_prob = 0.9
-    batch_size = 200
+    batch_size = 100
     beam_width = 3
-    oov_threshold = 1
+    oov_threshold = 10
     oov_prob = 1
     debug = False
 
@@ -220,6 +220,7 @@ def preprocess(data_path, config):
     with open(outpath, "wb") as f:
         pickle.dump(word_to_id, f)
 
+    print("Vocab size: %d" % len(word_to_id))
     print("Generated file %s" % outpath)
 
 
