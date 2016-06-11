@@ -44,7 +44,7 @@ def build_vocab(data, oov_prob, oov_threshold):
 
     print("%d words pre-filtering" % len(count_pairs))
     # remove words that occur once with probability oov_prob, effectively making them OOV
-    count_pairs = [p for p in count_pairs if p[1] > oov_threshold or random.random() < oov_prob]
+    count_pairs = [p for p in count_pairs if p[1] > oov_threshold or random.random() > oov_prob]
     print("%d words post-filtering" % len(count_pairs))
 
     words, _ = list(zip(*count_pairs))
