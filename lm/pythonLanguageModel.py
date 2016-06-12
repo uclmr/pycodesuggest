@@ -70,47 +70,47 @@ class DebugConfig(object):
 
 ####################################
 def train(data_path, config):
-    t0 = time.time()
-
-    train_path = os.path.join(data_path, "train_files.txt")
-    valid_path = os.path.join(data_path, "valid_files.txt")
-    word_to_id_path = os.path.join(data_path, "mapping.map")
-    with open(word_to_id_path, "rb") as f:
-        word_to_id = pickle.load(f)
-
-    train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
-
-    total_memory = 0
-    if config.debug:
-        from pympler import asizeof
-        word_to_id_size = asizeof.asizeof(word_to_id)/1000000.0
-        train_data_size = asizeof.asizeof(train_data)/1000000.0
-        print("Size of word_to_id %dmb" % word_to_id_size)
-        print("Size of train_data %dmb" % train_data_size)
-        total_memory += word_to_id_size + train_data_size
-
-    valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
-
-    if config.debug:
-        valid_data_size = asizeof.asizeof(valid_data)/1000000.0
-        print("Size of valid_data %dmb" % valid_data_size)
-        total_memory += valid_data_size
-
-    vocab_size = len(word_to_id)
-    print("Vocab size: %d" % vocab_size)
-    sys.stdout.flush()
-
-    config.vocab_size = vocab_size
-
-    data_diff = time.time() - t0
-    print("Time to read data: %s" % str(data_diff))
-    if config.debug:
-        print("Data memory usage: %f" % total_memory)
-
-    train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
-    valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
-
     with tf.Graph().as_default(), tf.Session() as session:
+        t0 = time.time()
+
+        train_path = os.path.join(data_path, "train_files.txt")
+        valid_path = os.path.join(data_path, "valid_files.txt")
+        word_to_id_path = os.path.join(data_path, "mapping.map")
+        with open(word_to_id_path, "rb") as f:
+            word_to_id = pickle.load(f)
+
+        train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
+
+        total_memory = 0
+        if config.debug:
+            from pympler import asizeof
+            word_to_id_size = asizeof.asizeof(word_to_id)/1000000.0
+            train_data_size = asizeof.asizeof(train_data)/1000000.0
+            print("Size of word_to_id %dmb" % word_to_id_size)
+            print("Size of train_data %dmb" % train_data_size)
+            total_memory += word_to_id_size + train_data_size
+
+        valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
+
+        if config.debug:
+            valid_data_size = asizeof.asizeof(valid_data)/1000000.0
+            print("Size of valid_data %dmb" % valid_data_size)
+            total_memory += valid_data_size
+
+        vocab_size = len(word_to_id)
+        print("Vocab size: %d" % vocab_size)
+        sys.stdout.flush()
+
+        config.vocab_size = vocab_size
+
+        data_diff = time.time() - t0
+        print("Time to read data: %s" % str(data_diff))
+        if config.debug:
+            print("Data memory usage: %f" % total_memory)
+
+        train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
+        valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
+
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
         with tf.variable_scope("model", reuse=None, initializer=initializer):
