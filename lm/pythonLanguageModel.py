@@ -38,13 +38,13 @@ class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    input_seq_length = 25
-    output_seq_length = 25
+    input_seq_length = 50
+    output_seq_length = 50
     hidden_size = 200
     input_size = 200
     max_epoch = 50
     keep_prob = 0.9
-    batch_size = 100
+    batch_size = 200
     beam_width = 3
     oov_threshold = 10
     oov_prob = 1
