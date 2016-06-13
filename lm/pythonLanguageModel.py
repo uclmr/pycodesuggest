@@ -25,6 +25,8 @@ flags.DEFINE_boolean("train", False, "train the model")
 flags.DEFINE_boolean("test", False, "test the model")
 flags.DEFINE_boolean("preprocess", False, "Proprocess data")
 flags.DEFINE_boolean("debug", False, "Use debug config")
+flags.DEFINE_integer("seq_length", 25, "Sequence length")
+flags.DEFINE_integer("batch_size", 100, "Batch size")
 
 FLAGS = flags.FLAGS
 
@@ -38,13 +40,13 @@ class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    input_seq_length = 50
-    output_seq_length = 50
+    # input_seq_length = 50
+    # output_seq_length = 50
     hidden_size = 200
     input_size = 200
     max_epoch = 50
     keep_prob = 0.9
-    batch_size = 200
+    # batch_size = 200
     beam_width = 3
     oov_threshold = 10
     oov_prob = 1
@@ -55,13 +57,13 @@ class DebugConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    input_seq_length = 10
-    output_seq_length = 10
+    # input_seq_length = 10
+    # output_seq_length = 10
     hidden_size = 200
     input_size = 200
     max_epoch = 5
     keep_prob = 0.9
-    batch_size = 10
+    # batch_size = 10
     beam_width = 3
     oov_threshold = 1
     oov_prob = 0.5
@@ -226,6 +228,10 @@ def preprocess(data_path, config):
 
 if __name__ == "__main__":
     config = DebugConfig() if FLAGS.debug else ModelConfig()
+
+    config.input_seq_length = FLAGS.seq_length
+    config.output_seq_length = FLAGS.seq_length
+    config.batch_size = FLAGS.batch_size
 
     if FLAGS.train:
         train(FLAGS.data_path, config)
