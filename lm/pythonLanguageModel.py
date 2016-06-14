@@ -11,7 +11,7 @@ import time
 
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import SimpleBatcher
-from tfrnn.hooks import SpeedHook, PerplexityHook
+from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook
 
 from tfrnn.util import save_model
 from tfrnn.util import load_model
@@ -40,34 +40,30 @@ class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    # input_seq_length = 50
-    # output_seq_length = 50
     hidden_size = 200
     input_size = 200
     max_epoch = 50
     keep_prob = 0.9
-    # batch_size = 200
     beam_width = 3
     oov_threshold = 10
     oov_prob = 1
     debug = False
+    num_samples = 100
 
 
 class DebugConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
     num_layers = 2
-    # input_seq_length = 10
-    # output_seq_length = 10
     hidden_size = 200
     input_size = 200
-    max_epoch = 5
+    max_epoch = 20
     keep_prob = 0.9
-    # batch_size = 10
     beam_width = 3
     oov_threshold = 1
     oov_prob = 0.5
     debug = True
+    num_samples = 10
 
 
 ####################################
@@ -123,16 +119,17 @@ def train(data_path, config):
         summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
         hooks = [
             SpeedHook(summary_writer, 100, config.batch_size),
-            # LossHook(summary_writer, 100),
-            PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size,
-                           config.output_seq_length, m.logits, m.initial_state, m.final_state),
+            LossHook(summary_writer, 100),
+            #PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size,
+            #               config.output_seq_length, m.logits, m.initial_state, m.final_state),
             PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
                            config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
         ]
 
         placeholders = [m.input_data, m.targets]
 
-        trainer = Trainer(m.optimizer, config.max_epoch, hooks, m.initial_state, m.final_state, m.train_op)
+        trainer = Trainer(m.optimizer, config.max_epoch, hooks, m.initial_state, m.final_state, m.train_op,
+                          divisor=config.batch_size*config.input_seq_length)
         trainer(train_batcher, placeholders=placeholders, loss=m.loss, model=m.logits, session=session)
 
         saver = tf.train.Saver(tf.trainable_variables())

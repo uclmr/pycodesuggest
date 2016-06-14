@@ -57,8 +57,8 @@ def get_data(path, listfile, seq_length, word_to_id):
     all_data = read_data(path, listfile, word_to_id)
 
     num_sequences = len(all_data) // seq_length
-    input_data = np.zeros([num_sequences, seq_length]).astype("int32")
-    targets = np.zeros([num_sequences, seq_length]).astype("int32")
+    input_data = np.zeros([num_sequences, seq_length]).astype("int64")
+    targets = np.zeros([num_sequences, seq_length]).astype("int64")
 
     for i in range(0, num_sequences - 1):
         x = all_data[i * seq_length:(i + 1) * seq_length]

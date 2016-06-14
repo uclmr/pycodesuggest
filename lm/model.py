@@ -19,8 +19,8 @@ class Model(object):
         size = config.hidden_size
         vocab_size = config.vocab_size
 
-        input_data = self._input_data = tf.placeholder(tf.int32, [batch_size, input_seq_length], name="inputs")
-        targets = self._targets = tf.placeholder(tf.int32, [batch_size, output_seq_length], name="targets")
+        input_data = self._input_data = tf.placeholder(tf.int64, [batch_size, input_seq_length], name="inputs")
+        targets = self._targets = tf.placeholder(tf.int64, [batch_size, output_seq_length], name="targets")
 
         def cell_factory(h):
             if is_training and config.keep_prob < 1:
@@ -48,10 +48,10 @@ class Model(object):
         self._logits = tf.matmul(output, softmax_w) + softmax_b
         self._predict = tf.nn.softmax(self._logits)
 
-        self._loss = seq2seq.sequence_loss_by_example([self._logits],
-                                                      [tf.reshape(targets, [-1])],
-                                                      [tf.ones([batch_size * output_seq_length])],
-                                                      average_across_timesteps=True)
+        labels = tf.reshape(targets, [batch_size*output_seq_length, 1])
+        # self._loss = tf.nn.sparse_softmax_cross_entropy_with_logits(self._logits, tf.reshape(targets, [-1]))
+        self._loss = tf.nn.sampled_softmax_loss(
+            tf.transpose(softmax_w), softmax_b, output, labels, config.num_samples, vocab_size)
 
         self._cost = cost = tf.reduce_sum(self._loss) / batch_size
         self._final_state = state
