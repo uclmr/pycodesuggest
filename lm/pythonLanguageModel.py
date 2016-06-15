@@ -49,6 +49,7 @@ class ModelConfig(object):
     oov_prob = 1
     debug = False
     num_samples = 100
+    status_iterations = 100000
 
 
 class DebugConfig(object):
@@ -64,6 +65,7 @@ class DebugConfig(object):
     oov_prob = 0.5
     debug = True
     num_samples = 10
+    status_iterations = 100
 
 
 ####################################
@@ -118,8 +120,8 @@ def train(data_path, config):
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
         hooks = [
-            SpeedHook(summary_writer, 100, config.batch_size),
-            LossHook(summary_writer, 100),
+            SpeedHook(summary_writer, config.status_iterations, config.batch_size),
+            LossHook(summary_writer, config.status_iterations),
             #PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size,
             #               config.output_seq_length, m.logits, m.initial_state, m.final_state),
             PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
