@@ -2,6 +2,8 @@ from __future__ import absolute_import
 from __future__ import print_function
 from __future__ import division
 
+import gc
+
 import pyreader
 import tensorflow as tf
 import pickle
@@ -11,7 +13,7 @@ import time
 
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import SimpleBatcher
-from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook
+from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook, SaveModelHook
 
 from tfrnn.util import save_model
 from tfrnn.util import load_model
@@ -42,7 +44,7 @@ class ModelConfig(object):
     num_layers = 2
     hidden_size = 200
     input_size = 200
-    max_epoch = 50
+    max_epoch = 10
     keep_prob = 0.9
     beam_width = 3
     oov_threshold = 10
@@ -73,29 +75,17 @@ def train(data_path, config):
     with tf.Graph().as_default(), tf.Session() as session:
         t0 = time.time()
 
-        train_path = os.path.join(data_path, "train_files.txt")
-        valid_path = os.path.join(data_path, "valid_files.txt")
+        train_path = os.path.join(data_path, "all_train_data.dat")
+        valid_path = os.path.join(data_path, "all_valid_data.dat")
         word_to_id_path = os.path.join(data_path, "mapping.map")
         with open(word_to_id_path, "rb") as f:
             word_to_id = pickle.load(f)
 
-        train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
+        with open(train_path, "rb") as f:
+            train_data = pickle.load(f)
 
-        total_memory = 0
-        if config.debug:
-            from pympler import asizeof
-            word_to_id_size = asizeof.asizeof(word_to_id)/1000000.0
-            train_data_size = asizeof.asizeof(train_data)/1000000.0
-            print("Size of word_to_id %dmb" % word_to_id_size)
-            print("Size of train_data %dmb" % train_data_size)
-            total_memory += word_to_id_size + train_data_size
-
-        valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
-
-        if config.debug:
-            valid_data_size = asizeof.asizeof(valid_data)/1000000.0
-            print("Size of valid_data %dmb" % valid_data_size)
-            total_memory += valid_data_size
+        with open(valid_path, "rb") as f:
+            valid_data = pickle.load(f)
 
         vocab_size = len(word_to_id)
         print("Vocab size: %d" % vocab_size)
@@ -105,8 +95,6 @@ def train(data_path, config):
 
         data_diff = time.time() - t0
         print("Time to read data: %s" % str(data_diff))
-        if config.debug:
-            print("Data memory usage: %f" % total_memory)
 
         train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
         valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
@@ -119,13 +107,14 @@ def train(data_path, config):
             mvalid = Model(is_training=False, config=config)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
+        valid_perplexity = PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
+                                          config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
+
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
-            #PerplexityHook(summary_writer, train_batcher, [m.input_data], config.batch_size, config.vocab_size,
-            #               config.output_seq_length, m.logits, m.initial_state, m.final_state),
-            PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
-                           config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
+            valid_perplexity,
+            SaveModelHook("./out/model/savetemp/", 0, 1)
         ]
 
         placeholders = [m.input_data, m.targets]
@@ -136,7 +125,7 @@ def train(data_path, config):
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
-        save_model(saver, session, './out/model/', m.predict, config)
+        save_model(saver, session, './out/modeltemp/', m.predict, config)
 
     total_diff = time.time() - t0
     print("Total time: %s" % str(total_diff))
@@ -215,6 +204,7 @@ def calc_k_accuracy(batcher, model, config, session, k):
 
 def preprocess(data_path, config):
     train_path = os.path.join(data_path, "train_files.txt")
+    valid_path = os.path.join(data_path, "valid_files.txt")
     train_raw = pyreader.read_data(data_path, train_path)
     word_to_id = pyreader.build_vocab(train_raw, config.oov_prob, config.oov_threshold)
     outpath = os.path.join(data_path, "mapping.map")
@@ -223,6 +213,17 @@ def preprocess(data_path, config):
 
     print("Vocab size: %d" % len(word_to_id))
     print("Generated file %s" % outpath)
+
+    train_raw = None
+    gc.collect()
+
+    train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
+    with open(os.path.join(data_path, "all_train_data.dat"), "wb") as f:
+        pickle.dump(train_data, f)
+
+    valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
+    with open(os.path.join(data_path, "all_valid_data.dat"), "wb") as f:
+        pickle.dump(valid_data, f)
 
 
 if __name__ == "__main__":
