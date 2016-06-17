@@ -12,12 +12,13 @@ import sys
 import time
 
 from naga.shared.trainer import Trainer
-from tfrnn.batcher import SimpleBatcher
+from tfrnn.batcher import QueueBatcher, SimpleBatcher
 from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook, SaveModelHook
 
 from tfrnn.util import save_model
 from tfrnn.util import load_model
 from model import Model
+from glob import iglob
 from beamSearch import BeamSearch
 
 flags = tf.flags
@@ -29,6 +30,7 @@ flags.DEFINE_boolean("preprocess", False, "Proprocess data")
 flags.DEFINE_boolean("debug", False, "Use debug config")
 flags.DEFINE_integer("seq_length", 25, "Sequence length")
 flags.DEFINE_integer("batch_size", 100, "Batch size")
+flags.DEFINE_integer("max_partition_size", 1000, "Data partitions")
 
 FLAGS = flags.FLAGS
 
@@ -73,19 +75,14 @@ class DebugConfig(object):
 ####################################
 def train(data_path, config):
     with tf.Graph().as_default(), tf.Session() as session:
-        t0 = time.time()
-
         train_path = os.path.join(data_path, "all_train_data.dat")
         valid_path = os.path.join(data_path, "all_valid_data.dat")
         word_to_id_path = os.path.join(data_path, "mapping.map")
         with open(word_to_id_path, "rb") as f:
             word_to_id = pickle.load(f)
 
-        with open(train_path, "rb") as f:
-            train_data = pickle.load(f)
-
-        with open(valid_path, "rb") as f:
-            valid_data = pickle.load(f)
+        train_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_train_data.dat.part*'))]
+        valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_valid_data.dat.part*'))]
 
         vocab_size = len(word_to_id)
         print("Vocab size: %d" % vocab_size)
@@ -93,11 +90,8 @@ def train(data_path, config):
 
         config.vocab_size = vocab_size
 
-        data_diff = time.time() - t0
-        print("Time to read data: %s" % str(data_diff))
-
-        train_batcher = SimpleBatcher(train_data, config.batch_size, description="train")
-        valid_batcher = SimpleBatcher(valid_data, config.batch_size, description="valid")
+        train_batcher = QueueBatcher(train_files, config.batch_size, description="train")
+        valid_batcher = QueueBatcher(valid_files, config.batch_size, description="valid")
 
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
@@ -126,9 +120,6 @@ def train(data_path, config):
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
         save_model(saver, session, './out/modeltemp/', m.predict, config)
-
-    total_diff = time.time() - t0
-    print("Total time: %s" % str(total_diff))
 
 
 def test(data_path, config):
@@ -218,12 +209,24 @@ def preprocess(data_path, config):
     gc.collect()
 
     train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
-    with open(os.path.join(data_path, "all_train_data.dat"), "wb") as f:
-        pickle.dump(train_data, f)
+    partition_and_write(train_data, os.path.join(data_path, "all_train_data.dat"), config.max_partition_size)
 
     valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
-    with open(os.path.join(data_path, "all_valid_data.dat"), "wb") as f:
-        pickle.dump(valid_data, f)
+    partition_and_write(valid_data, os.path.join(data_path, "all_valid_data.dat"), config.max_partition_size)
+
+
+def partition_and_write(data, filename_base, max_partition_size):
+    num_examples = len(data[0])
+    num_partitions = num_examples // max_partition_size + 1
+    print("File: %s\nNumber of examples: %d\nNumber of partitions: %d" % (filename_base, num_examples, num_partitions))
+
+    for partition in range(num_partitions):
+        suffix = ".part" + str(partition)
+        with open(filename_base + suffix, "wb") as f:
+            start = partition*max_partition_size
+            end = (partition+1)*max_partition_size
+
+            pickle.dump(data[:, start:end], f)
 
 
 if __name__ == "__main__":
@@ -232,6 +235,7 @@ if __name__ == "__main__":
     config.input_seq_length = FLAGS.seq_length
     config.output_seq_length = FLAGS.seq_length
     config.batch_size = FLAGS.batch_size
+    config.max_partition_size = FLAGS.max_partition_size
 
     if FLAGS.train:
         train(FLAGS.data_path, config)
