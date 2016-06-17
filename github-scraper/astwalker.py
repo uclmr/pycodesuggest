@@ -2,15 +2,16 @@ import itertools
 import astor
 import ast
 
-
+# Need to define names before replacing names (eg a function could be referenced before it's defined)
 class ASTWalker(astor.TreeWalk):
 
     def init_lists(self):
         self.ignore_names = ["self"]
         self._names = {}
         self._counters = {}
-        self.scope_variables = ["arg", "attribute", "var"]
+        self.scope_variables = ["function", "arg", "attribute", "var"]
         self.scope = ()
+        self.queue = []
 
     def begin_scope(self, scope_name):
         self.scope = self.scope + (scope_name,)
@@ -25,7 +26,7 @@ class ASTWalker(astor.TreeWalk):
         if typename not in self._names[self.scope]:
             self._names[self.scope][typename] = {}
 
-        new_name = self.lookup_name([typename], name)
+        new_name = self.lookup_name(self.scope, self.scope_variables, name)
         if new_name is not None:
             return new_name
 
@@ -49,8 +50,8 @@ class ASTWalker(astor.TreeWalk):
         self._counters[self.scope][typename] = counter
         return counter
 
-    def lookup_name(self, typenames, name):
-        for scope in [self.scope[:s] for s in range(len(self.scope)+1)]:
+    def lookup_name(self, lookup_scope, typenames, name):
+        for scope in [lookup_scope[:s] for s in range(len(lookup_scope)+1)]:
             if scope in self._names:
                 for typename in typenames:
                     if typename in self._names[scope] and name in self._names[scope][typename]:
@@ -72,13 +73,33 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_FunctionDef(self):
         name = self.cur_node.name
-        self.begin_scope(name)
         if not name.startswith("__"):
             new_name = self.define_name("function", name)
             self.cur_node.name = new_name
 
+        self.begin_scope(name)
+
     def post_FunctionDef(self):
         self.end_scope()
+
+    def pre_ListComp(self):
+        self.begin_scope("listcomp")
+
+    def post_ListComp(self):
+        self.check_and_replace(self.cur_node.elt)
+        self.end_scope()
+
+    def pre_comprehension(self):
+        all_targets = []
+        if isinstance(self.cur_node.target, ast.Name):
+            all_targets.append(self.cur_node.target)
+
+        if isinstance(self.cur_node.target, ast.Tuple):
+            all_targets.extend(x for x in self.cur_node.target.elts)
+
+        for target in all_targets:
+            new_name = self.define_name("var", target.id)
+            target.id = new_name
 
     def pre_arguments(self):
         for arg in self.cur_node.args:
@@ -103,7 +124,11 @@ class ASTWalker(astor.TreeWalk):
 
     def check_and_replace(self, candidate, typenames=None):
         if isinstance(candidate, ast.Name):
-            target_name = self.lookup_name(self.scope_variables if typenames is None else typenames, candidate.id)
+            self.queue.append((self.scope, self.scope_variables if typenames is None else typenames, candidate))
+
+    def process_replace_queue(self):
+        for scope, typenames, candidate in self.queue:
+            target_name = self.lookup_name(scope, typenames, candidate.id)
             self.replace_name(candidate, target_name)
 
     def pre_BinOp(self):
@@ -116,30 +141,56 @@ class ASTWalker(astor.TreeWalk):
     def pre_Subscript(self):
         self.check_and_replace(self.cur_node.value)
 
+    def pre_Index(self):
+        self.check_and_replace(self.cur_node.value)
+
+    def pre_AugAssign(self):
+        self.check_and_replace(self.cur_node.value)
+
     def pre_Attribute(self):
-        if self.cur_node.value.id == "self":
+        if isinstance(self.cur_node.value, ast.Name) and self.cur_node.value.id == "self":
             new_name = self.define_name("attribute", self.cur_node.attr)
             self.cur_node.attr = new_name
 
-        target_name = self.lookup_name(self.scope_variables, self.cur_node.value.id)
-        self.replace_name(self.cur_node.value, target_name)
+        self.check_and_replace(self.cur_node.value)
 
     def pre_Slice(self):
         self.check_and_replace(self.cur_node.lower)
         self.check_and_replace(self.cur_node.upper)
 
     def pre_Compare(self):
+        self.check_and_replace(self.cur_node.left)
         for comparator in self.cur_node.comparators:
             self.check_and_replace(comparator)
 
     def pre_Return(self):
         self.check_and_replace(self.cur_node.value)
 
+    def pre_withitem(self):
+        if hasattr(self.cur_node, "optional_vars") and isinstance(self.cur_node.optional_vars, ast.Name):
+            new_name = self.define_name("var", self.cur_node.optional_vars.id)
+            self.cur_node.optional_vars.id = new_name
+
+    def pre_For(self):
+        self.begin_scope("For")
+        new_name = self.define_name("var", self.cur_node.target.id)
+        self.cur_node.target.id = new_name
+
+    def post_For(self):
+        self.end_scope()
+
+    def pre_If(self):
+        self.begin_scope("if")
+        self.check_and_replace(self.cur_node.test)
+
+    def post_If(self):
+        self.end_scope()
+
     def pre_Call(self):
         if isinstance(self.cur_node.func, ast.Attribute):
             self.check_and_replace(self.cur_node.func.value)
 
-        self.check_and_replace(self.cur_node.func, ["function"])
+        self.check_and_replace(self.cur_node.func)
 
         for arg in self.cur_node.args:
             self.check_and_replace(arg)

@@ -17,7 +17,7 @@ def test():
     with open(train_file) as f:
         python_files = f.read().splitlines()
 
-    for filename in python_files[4:5]:
+    for filename in python_files[8:9]:
         try:
             input_file = os.path.join(source_path, filename)
             target_file = os.path.join(target_path, filename)
@@ -28,6 +28,7 @@ def test():
 
             walker = astwalker.ASTWalker()
             walker.walk(tree)
+            walker.process_replace_queue()
             walker.print()
 
             print(walker.names)
