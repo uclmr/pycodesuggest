@@ -75,18 +75,18 @@ class DebugConfig(object):
 ####################################
 def train(data_path, config):
     with tf.Graph().as_default(), tf.Session() as session:
-        train_path = os.path.join(data_path, "all_train_data.dat")
-        valid_path = os.path.join(data_path, "all_valid_data.dat")
         word_to_id_path = os.path.join(data_path, "mapping.map")
         with open(word_to_id_path, "rb") as f:
             word_to_id = pickle.load(f)
 
-        train_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_train_data.dat.part*'))]
-        valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_valid_data.dat.part*'))]
-
         vocab_size = len(word_to_id)
         print("Vocab size: %d" % vocab_size)
         sys.stdout.flush()
+
+        train_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_train_data.dat.part*'))]
+        print("Found %d partitions for training data" % len(train_files))
+        valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_valid_data.dat.part*'))]
+        print("Found %d partitions for validation data" % len(valid_files))
 
         config.vocab_size = vocab_size
 
