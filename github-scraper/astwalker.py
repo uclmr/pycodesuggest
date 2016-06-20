@@ -2,7 +2,7 @@ import itertools
 import astor
 import ast
 
-# Need to define names before replacing names (eg a function could be referenced before it's defined)
+
 class ASTWalker(astor.TreeWalk):
 
     def init_lists(self):
@@ -89,17 +89,26 @@ class ASTWalker(astor.TreeWalk):
         self.check_and_replace(self.cur_node.elt)
         self.end_scope()
 
-    def pre_comprehension(self):
+    def process_assign_target(self, target):
         all_targets = []
-        if isinstance(self.cur_node.target, ast.Name):
-            all_targets.append(self.cur_node.target)
+        if isinstance(target, ast.Name):
+            all_targets.append(target)
 
-        if isinstance(self.cur_node.target, ast.Tuple):
-            all_targets.extend(x for x in self.cur_node.target.elts)
+        if isinstance(target, ast.Tuple):
+            all_targets.extend(x for x in target.elts)
 
         for target in all_targets:
-            new_name = self.define_name("var", target.id)
-            target.id = new_name
+            if isinstance(target, ast.Name):
+                new_name = self.define_name("var", target.id)
+                target.id = new_name
+            elif isinstance(target, ast.List):
+                for name in target.elts:
+                    new_name = self.define_name("var", name.id)
+                    name.id = new_name
+
+    def pre_comprehension(self):
+        self.process_assign_target(self.cur_node.target)
+        self.check_and_replace(self.cur_node.iter)
 
     def pre_arguments(self):
         for arg in self.cur_node.args:
@@ -125,6 +134,11 @@ class ASTWalker(astor.TreeWalk):
     def check_and_replace(self, candidate, typenames=None):
         if isinstance(candidate, ast.Name):
             self.queue.append((self.scope, self.scope_variables if typenames is None else typenames, candidate))
+        elif hasattr(candidate, "elts"):
+            for elt in candidate.elts:
+                self.check_and_replace(elt, typenames=typenames)
+        elif isinstance(candidate, ast.Starred):
+            self.check_and_replace(candidate.value, typenames)
 
     def process_replace_queue(self):
         for scope, typenames, candidate in self.queue:
@@ -145,6 +159,7 @@ class ASTWalker(astor.TreeWalk):
         self.check_and_replace(self.cur_node.value)
 
     def pre_AugAssign(self):
+        self.check_and_replace(self.cur_node.target)
         self.check_and_replace(self.cur_node.value)
 
     def pre_Attribute(self):
@@ -173,18 +188,13 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_For(self):
         self.begin_scope("For")
-        new_name = self.define_name("var", self.cur_node.target.id)
-        self.cur_node.target.id = new_name
+        self.process_assign_target(self.cur_node.target)
 
     def post_For(self):
         self.end_scope()
 
     def pre_If(self):
-        self.begin_scope("if")
         self.check_and_replace(self.cur_node.test)
-
-    def post_If(self):
-        self.end_scope()
 
     def pre_Call(self):
         if isinstance(self.cur_node.func, ast.Attribute):
@@ -197,6 +207,9 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_Name(self):
         pass
+
+    def pre_keyword(self):
+        self.check_and_replace(self.cur_node.value)
 
     def print(self):
         print("Identifiers:\n%s" % "\n".join([x + "\t" + y for z in self.names for y in self.names[z] for x in self.names[z][y]]))
