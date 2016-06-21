@@ -4,14 +4,10 @@ from __future__ import division
 
 import tensorflow as tf
 
-from tensorflow.models.rnn import rnn_cell
-from tensorflow.models.rnn import seq2seq
-
 from tfrnn.rnn import Encoder
 
 
 class Model(object):
-
     def __init__(self, is_training, config):
         self.batch_size = batch_size = config.batch_size
         self.input_seq_length = input_seq_length = config.input_seq_length
@@ -24,17 +20,24 @@ class Model(object):
 
         def cell_factory(h):
             if is_training and config.keep_prob < 1:
-                return rnn_cell.MultiRNNCell([rnn_cell.DropoutWrapper(rnn_cell.BasicLSTMCell(h, forget_bias=1.0), output_keep_prob=config.keep_prob)] * config.num_layers)
+                return tf.nn.rnn_cell.MultiRNNCell([tf.nn.rnn_cell.DropoutWrapper(
+                    tf.nn.rnn_cell.BasicLSTMCell(h, forget_bias=1.0, state_is_tuple=True),
+                    output_keep_prob=config.keep_prob)] * config.num_layers, state_is_tuple=True)
 
-            return rnn_cell.MultiRNNCell([rnn_cell.BasicLSTMCell(h, forget_bias=1.0)] * config.num_layers)
+            return tf.nn.rnn_cell.MultiRNNCell(
+                [tf.nn.rnn_cell.BasicLSTMCell(h, forget_bias=1.0, state_is_tuple=True)] * config.num_layers,
+                state_is_tuple=True)
 
         lstm = Encoder(cell_factory, config.input_size, config.hidden_size)
 
         self._initial_state = lstm.cell.zero_state(batch_size, tf.float32)
 
-        with tf.device("/cpu:0"):
-            embedding = tf.get_variable("embedding", [vocab_size, size])
-            inputs = tf.nn.embedding_lookup(embedding, input_data)
+        # with tf.device("/cpu:0"):
+        #    embedding = tf.get_variable("embedding", [vocab_size, size])
+        #    inputs = tf.nn.embedding_lookup(embedding, input_data)
+
+        embedding = tf.get_variable("embedding", [vocab_size, size])
+        inputs = tf.gather(embedding, input_data)
 
         if is_training and config.keep_prob < 1:
             inputs = tf.nn.dropout(inputs, config.keep_prob)
@@ -48,7 +51,7 @@ class Model(object):
         self._logits = tf.matmul(output, softmax_w) + softmax_b
         self._predict = tf.nn.softmax(self._logits)
 
-        labels = tf.reshape(targets, [batch_size*output_seq_length, 1])
+        labels = tf.reshape(targets, [batch_size * output_seq_length, 1])
         # self._loss = tf.nn.sparse_softmax_cross_entropy_with_logits(self._logits, tf.reshape(targets, [-1]))
         self._loss = tf.nn.sampled_softmax_loss(
             tf.transpose(softmax_w), softmax_b, output, labels, config.num_samples, vocab_size)

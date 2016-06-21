@@ -10,6 +10,8 @@ import pickle
 import os
 import sys
 import time
+import shutil
+import tempfile
 
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import QueueBatcher, SimpleBatcher
@@ -31,6 +33,7 @@ flags.DEFINE_boolean("debug", False, "Use debug config")
 flags.DEFINE_integer("seq_length", 25, "Sequence length")
 flags.DEFINE_integer("batch_size", 100, "Batch size")
 flags.DEFINE_integer("max_partition_size", 1000, "Data partitions")
+flags.DEFINE_boolean("copy_temp", False, "Copy data to local temp directory")
 
 FLAGS = flags.FLAGS
 
@@ -49,7 +52,7 @@ class ModelConfig(object):
     max_epoch = 10
     keep_prob = 0.9
     beam_width = 3
-    oov_threshold = 10
+    oov_threshold = 20
     oov_prob = 1
     debug = False
     num_samples = 100
@@ -88,6 +91,12 @@ def train(data_path, config):
         valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_valid_data.dat.part*'))]
         print("Found %d partitions for validation data" % len(valid_files))
 
+        if config.copy_temp:
+            temp_dir = tempfile.mkdtemp()
+            print("Copying data files to %s" % temp_dir)
+            train_files = copy_temp_files(train_files, temp_dir)
+            valid_files = copy_temp_files(valid_files, temp_dir)
+
         config.vocab_size = vocab_size
 
         train_batcher = QueueBatcher(train_files, config.batch_size, description="train")
@@ -100,7 +109,7 @@ def train(data_path, config):
         with tf.variable_scope("model", reuse=True, initializer=initializer):
             mvalid = Model(is_training=False, config=config)
 
-        summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
+        summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
                                           config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
 
@@ -121,6 +130,18 @@ def train(data_path, config):
         print("Saving model...")
         save_model(saver, session, './out/modeltemp/', m.predict, config)
 
+        if config.copy_temp:
+            shutil.rmtree(temp_dir)
+
+
+def copy_temp_files(files, temp_dir):
+    temp_files = []
+    for file in files:
+        target_file = os.path.split(file)[1]
+        target_file = os.path.join(temp_dir, target_file)
+        shutil.copy2(file, target_file)
+        temp_files.append(target_file)
+    return temp_files
 
 def test(data_path, config):
     model_path = './out/model/latest/'
@@ -236,6 +257,7 @@ if __name__ == "__main__":
     config.output_seq_length = FLAGS.seq_length
     config.batch_size = FLAGS.batch_size
     config.max_partition_size = FLAGS.max_partition_size
+    config.copy_temp = FLAGS.copy_temp
 
     if FLAGS.train:
         train(FLAGS.data_path, config)
