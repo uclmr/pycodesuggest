@@ -11,6 +11,7 @@ import os
 import sys
 import shutil
 import tempfile
+import datetime
 
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import QueueBatcher, SimpleBatcher
@@ -79,6 +80,7 @@ class DebugConfig(object):
 ####################################
 def train(data_path, config):
     testconfig = ModelConfig()
+    t0 = datetime.datetime.now()
 
     with tf.Graph().as_default(), tf.Session() as session:
         word_to_id_path = os.path.join(data_path, "mapping.map")
@@ -141,6 +143,9 @@ def train(data_path, config):
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)
+
+        t1 = datetime.datetime.now()
+        print("Total time taken to train: %s" % (t1 - t0))
 
 
 def copy_temp_files(files, temp_dir):
