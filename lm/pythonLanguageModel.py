@@ -3,25 +3,23 @@ from __future__ import print_function
 from __future__ import division
 
 import gc
-
+import copy
 import pyreader
 import tensorflow as tf
 import pickle
 import os
 import sys
-import time
 import shutil
 import tempfile
 
 from naga.shared.trainer import Trainer
 from tfrnn.batcher import QueueBatcher, SimpleBatcher
-from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook, SaveModelHook
+from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook, SaveModelHook, GeneratorHook
 
 from tfrnn.util import save_model
 from tfrnn.util import load_model
 from model import Model
 from glob import iglob
-from beamSearch import BeamSearch
 
 flags = tf.flags
 
@@ -57,6 +55,9 @@ class ModelConfig(object):
     debug = False
     num_samples = 100
     status_iterations = 100000
+    batch_size = 1
+    input_seq_length = 1
+    output_seq_length = 1
 
 
 class DebugConfig(object):
@@ -77,11 +78,14 @@ class DebugConfig(object):
 
 ####################################
 def train(data_path, config):
+    testconfig = ModelConfig()
+
     with tf.Graph().as_default(), tf.Session() as session:
         word_to_id_path = os.path.join(data_path, "mapping.map")
         with open(word_to_id_path, "rb") as f:
             word_to_id = pickle.load(f)
 
+        inv_map = {v: k for k, v in word_to_id.items()}
         vocab_size = len(word_to_id)
         print("Vocab size: %d" % vocab_size)
         sys.stdout.flush()
@@ -98,6 +102,7 @@ def train(data_path, config):
             valid_files = copy_temp_files(valid_files, temp_dir)
 
         config.vocab_size = vocab_size
+        testconfig.vocab_size = vocab_size
 
         train_batcher = QueueBatcher(train_files, config.batch_size, description="train")
         valid_batcher = QueueBatcher(valid_files, config.batch_size, description="valid")
@@ -108,16 +113,20 @@ def train(data_path, config):
             m = Model(is_training=True, config=config)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
             mvalid = Model(is_training=False, config=config)
+            mtest = Model(is_training=False, config=testconfig)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
                                           config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
+        test_generator = GeneratorHook(mtest.predict, mtest.initial_state, mtest.final_state,
+                                       mtest.input_data, word_to_id, inv_map)
 
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
             valid_perplexity,
-            SaveModelHook("./out/model/savetemp/", 0, 1)
+            SaveModelHook("./out/model/savetemp/", 0, 1),
+            test_generator
         ]
 
         placeholders = [m.input_data, m.targets]
