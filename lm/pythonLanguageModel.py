@@ -3,7 +3,6 @@ from __future__ import print_function
 from __future__ import division
 
 import gc
-import copy
 import pyreader
 import tensorflow as tf
 import pickle
@@ -13,9 +12,10 @@ import shutil
 import tempfile
 import datetime
 
-from naga.shared.trainer import Trainer
-from tfrnn.batcher import QueueBatcher, SimpleBatcher
-from tfrnn.hooks import SpeedHook, PerplexityHook, LossHook, SaveModelHook, GeneratorHook
+from Trainer import Trainer
+from tfrnn.batcher import QueuedSequenceBatcher, SimpleBatcher
+from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
+from hooks import PerplexityHook, GeneratorHook
 
 from tfrnn.util import save_model
 from tfrnn.util import load_model
@@ -29,16 +29,16 @@ flags.DEFINE_boolean("train", False, "train the model")
 flags.DEFINE_boolean("test", False, "test the model")
 flags.DEFINE_boolean("preprocess", False, "Proprocess data")
 flags.DEFINE_boolean("debug", False, "Use debug config")
-flags.DEFINE_integer("seq_length", 25, "Sequence length")
+flags.DEFINE_integer("seq_length", 100, "Sequence length")
 flags.DEFINE_integer("batch_size", 100, "Batch size")
-flags.DEFINE_integer("max_partition_size", 1000, "Data partitions")
+flags.DEFINE_integer("num_partitions", 5, "Data partitions")
 flags.DEFINE_boolean("copy_temp", False, "Copy data to local temp directory")
 
 FLAGS = flags.FLAGS
 
 
 ####################################
-########     CONFIG      ###########
+#            CONFIG                #
 ####################################
 
 
@@ -55,7 +55,7 @@ class ModelConfig(object):
     oov_prob = 1
     debug = False
     num_samples = 100
-    status_iterations = 100000
+    status_iterations = 10000
     batch_size = 1
     input_seq_length = 1
     output_seq_length = 1
@@ -67,7 +67,7 @@ class DebugConfig(object):
     num_layers = 2
     hidden_size = 200
     input_size = 200
-    max_epoch = 20
+    max_epoch = 5
     keep_prob = 0.9
     beam_width = 3
     oov_threshold = 1
@@ -87,7 +87,6 @@ def train(data_path, config):
         with open(word_to_id_path, "rb") as f:
             word_to_id = pickle.load(f)
 
-        inv_map = {v: k for k, v in word_to_id.items()}
         vocab_size = len(word_to_id)
         print("Vocab size: %d" % vocab_size)
         sys.stdout.flush()
@@ -106,8 +105,8 @@ def train(data_path, config):
         config.vocab_size = vocab_size
         testconfig.vocab_size = vocab_size
 
-        train_batcher = QueueBatcher(train_files, config.batch_size, description="train")
-        valid_batcher = QueueBatcher(valid_files, config.batch_size, description="valid")
+        train_batcher = QueuedSequenceBatcher(train_files, config.input_seq_length, config.batch_size, description="train")
+        valid_batcher = QueuedSequenceBatcher(valid_files, config.input_seq_length, config.batch_size, description="valid")
 
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
@@ -118,10 +117,8 @@ def train(data_path, config):
             mtest = Model(is_training=False, config=testconfig)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
-        valid_perplexity = PerplexityHook(summary_writer, valid_batcher, [mvalid.input_data], config.batch_size, config.vocab_size,
-                                          config.output_seq_length, mvalid.logits, mvalid.initial_state, mvalid.final_state)
-        test_generator = GeneratorHook(mtest.predict, mtest.initial_state, mtest.final_state,
-                                       mtest.input_data, word_to_id, inv_map)
+        valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
+        test_generator = GeneratorHook(mtest, word_to_id)
 
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
@@ -131,11 +128,8 @@ def train(data_path, config):
             test_generator
         ]
 
-        placeholders = [m.input_data, m.targets]
-
-        trainer = Trainer(m.optimizer, config.max_epoch, hooks, m.initial_state, m.final_state, m.train_op,
-                          divisor=config.batch_size*config.input_seq_length)
-        trainer(train_batcher, placeholders=placeholders, loss=m.loss, model=m.logits, session=session)
+        trainer = Trainer(m.optimizer, config.max_epoch, hooks, m, m.train_op)
+        trainer(train_batcher, m.loss, session)
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
@@ -244,24 +238,23 @@ def preprocess(data_path, config):
     gc.collect()
 
     train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
-    partition_and_write(train_data, os.path.join(data_path, "all_train_data.dat"), config.max_partition_size)
+    write_partitions(pyreader.partition_data(train_data, config.num_partitions),
+                     os.path.join(data_path, "all_train_data.dat"))
 
     valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
-    partition_and_write(valid_data, os.path.join(data_path, "all_valid_data.dat"), config.max_partition_size)
+    write_partitions(pyreader.partition_data(valid_data, config.num_partitions),
+                     os.path.join(data_path, "all_valid_data.dat"))
 
 
-def partition_and_write(data, filename_base, max_partition_size):
-    num_examples = len(data[0])
-    num_partitions = num_examples // max_partition_size + 1
-    print("File: %s\nNumber of examples: %d\nNumber of partitions: %d" % (filename_base, num_examples, num_partitions))
+def write_partitions(partitions, filename_base):
+    print("File: %s\nNumber of partitions: %d" % (filename_base, len(partitions)))
 
-    for partition in range(num_partitions):
-        suffix = ".part" + str(partition)
+    counter = 0
+    for partition_key in partitions:
+        suffix = ".part" + str(counter)
         with open(filename_base + suffix, "wb") as f:
-            start = partition*max_partition_size
-            end = (partition+1)*max_partition_size
-
-            pickle.dump(data[:, start:end], f)
+            pickle.dump(partitions[partition_key], f)
+        counter += 1
 
 
 if __name__ == "__main__":
@@ -270,7 +263,7 @@ if __name__ == "__main__":
     config.input_seq_length = FLAGS.seq_length
     config.output_seq_length = FLAGS.seq_length
     config.batch_size = FLAGS.batch_size
-    config.max_partition_size = FLAGS.max_partition_size
+    config.num_partitions = FLAGS.num_partitions
     config.copy_temp = FLAGS.copy_temp
 
     if FLAGS.train:
