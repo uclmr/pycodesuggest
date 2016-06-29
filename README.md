@@ -1,2 +1,5 @@
-# pythonlm
-Learning to Auto-Complete using RNN Language Models
+# Code Suggestion using Neural Language Models
+
+**Abstract**
+-------------
+The Code Suggestion features of modern IDEs are invaluable productivity tools for programmers. While they tend to be good at suggesting API function calls in statically-typed languages, they offer little assistance when it comes to writing “good” code and lack functionality in dynamic programming languages. Recent work has shown that Deep RNNs can be successfully used to improve code suggestion systems by learning from repositories of “natural” code. The aim of this project is to improve upon the performance of these sequential models on code suggestion for the 2 most popular dynamic programming languages on Github, Python and Javascript. This will be done by incorporating prior knowledge into the models such as the fact that a valid program must conform strictly to the grammar rules of the language. The models developed will include an attention mechanism over variable and function identifiers, the incorporation of grammatical context by encoding the Abstract Syntax Tree(AST) of preceding code and the use of RNNs to represent the grammar, which has recently been shown to outperform state of the art sequential language modelling in English and Chinese. The effect of various forms of normalization, such as the anonymisation of identifiers and standardization of formatting will also be investigated.
