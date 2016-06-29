@@ -6,8 +6,8 @@ import sys
 train_proportion = 0.5
 valid_proportion = 0.2
 
-path = "/Volumes/SAMSUNG/pythonRepos"
-#path = "/Users/avishkar/pythonRepos"
+#path = "/Volumes/SAMSUNG/pythonRepos"
+path = "/Users/avishkar/pythonRepos"
 subdirectories = [os.path.join(path,o) for o in os.listdir(path) if os.path.isdir(os.path.join(path,o))]
 
 python_files = [(directory, [y for x in os.walk(directory) for y in iglob(os.path.join(x[0], '*.py'))])
@@ -97,7 +97,7 @@ def check_duplicates():
 
 if __name__ == "__main__":
     split_files()
-    corpus_stats()
+    #corpus_stats()
 
 
 

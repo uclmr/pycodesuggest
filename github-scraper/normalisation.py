@@ -9,6 +9,7 @@ import astwalker
 
 
 def normalise(path):
+
     split = os.path.split(path)
     base = split[0]
     dirname = split[1]
@@ -19,19 +20,39 @@ def normalise(path):
     map_target_path = os.path.join(base, dirname + "_map")
     processed_file_path = os.path.join(path, "processed.txt")
 
-    train_file = os.path.join(path, "train_files.txt")
-    valid_file = os.path.join(path, "valid_files.txt")
+    file_list = os.path.join(path, "test_files.txt")
 
-    with open(train_file) as f:
+    with open(file_list) as f:
         python_files = f.read().splitlines()
 
-    with open(valid_file) as f:
-        python_files.extend(f.read().splitlines())
+    # For debugging
+    # python_files = ["debug/test.py"]
+    # python_files = ["daviddrysdale/python-phonenumbers/python/phonenumbers/data/region_TA.py"]
 
-    # python_files = ["neural-storyteller/search.py"]     # For debugging
     processed_files = []
+    initial_processed = 0
+    syntax_errors = []
+    filenotfound_errors = []
+    errors = []
+    skipped = []
+
+    if os.path.exists(processed_file_path):
+        print("Found processed files from previous session, continuing...")
+        with open(processed_file_path) as p:
+            processed_files = p.read().splitlines()
+            initial_processed = len(processed_files)
+
+    def complete():
+        write_output(processed_file_path, processed_files)
+        print("Processed files: %d\nSyntax errors: %d\nFile not found errors: %d\nOther errors: %d\nSkipped: %d" %
+              (len(processed_files) - initial_processed, len(syntax_errors),
+               len(filenotfound_errors), len(errors), len(skipped)))
 
     for filename in python_files:
+        if filename in processed_files:
+            skipped.append(filename)
+            continue
+
         error = False
         try:
             input_file = os.path.join(path, filename)
@@ -42,30 +63,51 @@ def normalise(path):
 
             print(filename)
             source, tree = get_source_tree(input_file)
+        except SyntaxError:
+            syntax_errors.append(filename)
+            continue
+        except FileNotFoundError:
+            filenotfound_errors.append(filename)
+            continue
+        except KeyboardInterrupt:
+            print("Keyboard interrupt, saving...")
+            complete()
+            sys.exit()
         except:
-            print("Failed to parse %s - maybe a different version of Python" % filename)
-            print(sys.exc_info()[0])
+            print("Failed to parse %s due to %s" % (filename, sys.exc_info()[0]))
+            errors.append((filename, sys.exc_info()[0]))
             continue
 
         # Format normalisation
         try:
             ast_source = astor.to_source(tree)
             writefile(format_target_file, ast_source)
+        except KeyboardInterrupt:
+            print("Keyboard interrupt, saving...")
+            complete()
+            sys.exit()
         except:
             print("Failed to process FORMAT Normalised file %s" % filename)
-            print(sys.exc_info()[0])
+            print(sys.exc_info()[1])
+            errors.append((filename, sys.exc_info()[0]))
             error = True
 
         # Variable normalisation by find and replace
         try:
             walker = astwalker.ASTWalker()
+            # walker.randomise = False  # For debugging
             walker.walk(tree)
             new_source = replace_source(source, walker.names)
             writefile(vars_target_file, new_source)
+        except KeyboardInterrupt:
+            print("Keyboard interrupt, saving...")
+            complete()
+            sys.exit()
         except:
             print("Failed to process VARIABLE Normalised file %s" % filename)
             print("%s - %s" % (sys.exc_info()[0], sys.exc_info()[1]))
             error = True
+            errors.append((filename, sys.exc_info()[0]))
             if len(python_files) == 1:
                 raise
 
@@ -73,9 +115,14 @@ def normalise(path):
         try:
             writemapping(walker.names, map_target_file + ".map")
             writefile(map_target_file + ".tree", astor.dump_tree(tree))
+        except KeyboardInterrupt:
+            print("Keyboard interrupt, saving...")
+            complete()
+            sys.exit()
         except:
             print("Failed to write MAP/TREE For %s" % filename)
             print(sys.exc_info()[0])
+            errors.append((filename, sys.exc_info()[0]))
             error = True
             if len(python_files) == 1:
                 raise
@@ -85,6 +132,10 @@ def normalise(path):
             walker.process_replace_queue()
             ast_source = astor.to_source(tree)
             writefile(vars_format_target_file, ast_source)
+        except KeyboardInterrupt:
+            print("Keyboard interrupt, saving...")
+            complete()
+            sys.exit()
         except:
             print("Failed to process VARIABLE AND FORMAT for file %s" % filename)
             print(sys.exc_info()[0])
@@ -95,6 +146,9 @@ def normalise(path):
         if not error:
             processed_files.append(filename)
 
+    complete()
+
+def write_output(processed_file_path, processed_files):
     with open(processed_file_path, "w") as f:
         f.writelines([p + "\n" for p in processed_files])
 
@@ -116,7 +170,8 @@ def replace_source(source, name_dict):
     for scope in name_dict:
         for typename in set(replace_order).intersection(name_dict[scope].keys()):
             for name in name_dict[scope][typename]:
-                source = re.sub(r"\b" + name + r"\b", name_dict[scope][typename][name], source)
+                if name is not None and name_dict[scope][typename][name] is not None:
+                    source = re.sub(r"\b" + name + r"\b", name_dict[scope][typename][name], source)
 
     return source
 

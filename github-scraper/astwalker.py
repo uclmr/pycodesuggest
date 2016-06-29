@@ -1,6 +1,7 @@
 import itertools
 import astor
 import ast
+import random
 
 
 class ASTWalker(astor.TreeWalk):
@@ -9,49 +10,83 @@ class ASTWalker(astor.TreeWalk):
         self.ignore_names = ["self"]
         self._names = {}
         self._counters = {}
-        self.scope_variables = ["function", "arg", "attribute", "var"]
+        self.scope_variables = ["function", "arg", "attribute", "var", "Class"]
+        self.class_variables = ["function", "attribute"]
+        self.class_type = "Class"
         self.scope = ()
+        self.class_scope = ()
+        self.class_map = {}     # Maps a class to its scope
+        self.linked_class_scopes = {}
+        self.variable_class_map = {}
         self.queue = []
+        self.assign = False
+        self.randomise = True
+        self.allocated_random = []
 
-    def begin_scope(self, scope_name):
+    def begin_scope(self, scope_name, class_scope=False):
         self.scope = self.scope + (scope_name,)
+        if class_scope:
+            self.class_scope = self.class_scope + ("Class" + scope_name,)
 
-    def end_scope(self):
+    def end_scope(self, class_scope=False):
         self.scope = self.scope[0:-1]
+        if class_scope:
+            self.class_scope = self.class_scope[0:-1]
 
-    def define_name(self, typename, name):
-        if self.scope not in self._names:
-            self._names[self.scope] = {}
+    def define_name(self, typename, name, scope=None, typenames=None, add_to_scopes=[]):
+        if scope is None:
+            scope = self.scope
 
-        if typename not in self._names[self.scope]:
-            self._names[self.scope][typename] = {}
+        if typenames is None:
+            typenames = self.scope_variables
 
-        new_name = self.lookup_name(self.scope, self.scope_variables, name)
+        new_name = self.lookup_name(scope, typenames, name)
         if new_name is not None:
             return new_name
 
-        counter = self.get_counter(typename)
-        new_name = typename + str(counter)
-        self._names[self.scope][typename][name] = new_name
+        identifier = self.get_random() if self.randomise else self.get_counter(typename, scope)
+        new_name = typename + str(identifier)
+        self.add_name_mapping(scope, typename, name, new_name)
+
+        for scope in add_to_scopes:
+            self.add_name_mapping(scope, typename, name, new_name)
 
         return new_name
 
-    def get_counter(self, typename):
+    def add_name_mapping(self, scope, typename, name, new_name):
+        if scope not in self._names:
+            self._names[scope] = {}
+        if typename not in self._names[scope]:
+            self._names[scope][typename] = {}
+        self._names[scope][typename][name] = new_name
+
+    def get_random(self):
+        value = random.randrange(10000)
+        while value in self.allocated_random:
+            value = random.randrange(10000)
+
+        self.allocated_random.append(value)
+        return value
+
+    def get_counter(self, typename, scope=None):
+        if scope is None:
+            scope = self.scope_variables
+
         counter = 0
-        for scope in [self.scope[:s] for s in reversed(range(len(self.scope)+1))]:
-            if scope in self._counters and typename in self._counters[scope]:
-                counter = self._counters[scope][typename]
+        for s in [scope[:s] for s in reversed(range(len(scope)+1))]:
+            if s in self._counters and typename in self._counters[s]:
+                counter = self._counters[s][typename]
                 break
 
         counter += 1
-        if self.scope not in self._counters:
-            self._counters[self.scope] = {}
+        if scope not in self._counters:
+            self._counters[scope] = {}
 
-        self._counters[self.scope][typename] = counter
+        self._counters[scope][typename] = counter
         return counter
 
     def lookup_name(self, lookup_scope, typenames, name):
-        for scope in [lookup_scope[:s] for s in range(len(lookup_scope)+1)]:
+        for scope in reversed([lookup_scope[:s] for s in range(len(lookup_scope)+1)]):
             if scope in self._names:
                 for typename in typenames:
                     if typename in self._names[scope] and name in self._names[scope][typename]:
@@ -59,22 +94,56 @@ class ASTWalker(astor.TreeWalk):
 
         return None
 
+    def lookup_class_scope(self, scope, name):
+        for s in [scope[:s] for s in range(len(scope)+1)]:
+            if s in self.variable_class_map:
+                if name in self.variable_class_map[s]:
+                    return self.variable_class_map[s][name]
+
+        return None
+
     def replace_name(self, name, target_name):
         if target_name is not None:
-            name.id = target_name
+            if isinstance(name, ast.Name):
+                name.id = target_name
+            elif isinstance(name, ast.Attribute):
+                name.attr = target_name
 
     def pre_ClassDef(self):
+        def add_linked_class_scope(class_name, linked):
+            if class_name not in self.linked_class_scopes:
+                self.linked_class_scopes[class_name] = []
+
+            self.linked_class_scopes[class_name].append(linked)
+
         new_name = self.define_name("Class", self.cur_node.name)
         self.cur_node.name = new_name
-        self.begin_scope(self.cur_node.name)
+        self.begin_scope(self.cur_node.name, class_scope=True)
+        self.class_map[new_name] = self.class_scope
+        if hasattr(self.cur_node, "bases"):  # Inheritance
+            for base in [b for b in self.cur_node.bases if isinstance(b, ast.Name)]:
+                self.check_and_replace(base, [self.class_type])
+                parent_class = self.lookup_name(self.scope, [self.class_type], base.id)
+                if parent_class is not None:
+                    add_linked_class_scope(self.class_map[parent_class], self.class_map[new_name])
+                    add_linked_class_scope(self.class_map[new_name], self.class_map[parent_class])
 
     def post_ClassDef(self):
+        self.end_scope(class_scope=True)
+
+    def pre_ExceptHandler(self):
+        self.begin_scope("Exception")
+        if hasattr(self.cur_node, "name"):
+            new_name = self.define_name("var", self.cur_node.name)
+            self.cur_node.name = new_name
+
+    def post_ExceptionHandler(self):
         self.end_scope()
 
     def pre_FunctionDef(self):
         name = self.cur_node.name
         if not name.startswith("__"):
-            new_name = self.define_name("function", name)
+            new_name = self.define_name("function", name, add_to_scopes=[self.class_scope])
             self.cur_node.name = new_name
 
         self.begin_scope(name)
@@ -112,14 +181,15 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_arguments(self):
         for arg in self.cur_node.args:
-            new_name = self.define_name("arg", arg.arg)
-            arg.arg = new_name
+            if arg.arg not in self.ignore_names:
+                new_name = self.define_name("arg", arg.arg)
+                arg.arg = new_name
 
     def pre_Assign(self):
-        all_targets = itertools.chain(
+        all_targets = list(itertools.chain(
             [x for x in self.cur_node.targets if isinstance(x, ast.Name)],
-            [y for x in self.cur_node.targets if isinstance(x, ast.Tuple) for y in x.elts]
-        )
+            [y for x in self.cur_node.targets if isinstance(x, ast.Tuple) for y in x.elts if isinstance(y, ast.Name)]
+        ))
 
         for target in all_targets:
             new_name = self.define_name("var", target.id)
@@ -127,22 +197,43 @@ class ASTWalker(astor.TreeWalk):
 
         self.check_and_replace(self.cur_node.value)
 
+        # If a variable is being assigned to a class, we need to keep track of it
+        # so that attributes can later refer to the relevant scope for that class
+        if isinstance(self.cur_node.value, ast.Call) and isinstance(self.cur_node.value.func, ast.Name):
+            class_name = self.lookup_name(self.scope, [self.class_type], self.cur_node.value.func.id)
+            if class_name is not None:
+                if self.scope not in self.variable_class_map:
+                    self.variable_class_map[self.scope] = {}
+
+                for target in all_targets:
+                    self.variable_class_map[self.scope][target.id] = self.class_map[class_name]
+
     def pre_Tuple(self):
         for elt in self.cur_node.elts:
             self.check_and_replace(elt)
 
-    def check_and_replace(self, candidate, typenames=None):
-        if isinstance(candidate, ast.Name):
-            self.queue.append((self.scope, self.scope_variables if typenames is None else typenames, candidate))
+    def check_and_replace(self, candidate, typenames=None, scope=None, class_scope=False):
+        if typenames is None:
+            typenames = self.scope_variables
+        if scope is None:
+            scope = self.scope
+
+        if isinstance(candidate, ast.Name) or isinstance(candidate, ast.Attribute):
+            self.queue.append((scope, typenames, candidate, class_scope))
         elif hasattr(candidate, "elts"):
             for elt in candidate.elts:
-                self.check_and_replace(elt, typenames=typenames)
+                self.check_and_replace(elt, typenames=typenames, scope=scope)
         elif isinstance(candidate, ast.Starred):
-            self.check_and_replace(candidate.value, typenames)
+            self.check_and_replace(candidate.value, typenames=typenames, scope=scope)
 
     def process_replace_queue(self):
-        for scope, typenames, candidate in self.queue:
-            target_name = self.lookup_name(scope, typenames, candidate.id)
+        for scope, typenames, candidate, class_scope in self.queue:
+            name = candidate.id if isinstance(candidate, ast.Name) else candidate.attr
+            target_name = self.lookup_name(scope, typenames, name)
+            if target_name is None and class_scope:
+                for s in self.linked_class_scopes.get(scope,[]):
+                    target_name = self.lookup_name(s, typenames, name)
+
             self.replace_name(candidate, target_name)
 
     def pre_BinOp(self):
@@ -163,11 +254,27 @@ class ASTWalker(astor.TreeWalk):
         self.check_and_replace(self.cur_node.value)
 
     def pre_Attribute(self):
-        if isinstance(self.cur_node.value, ast.Name) and self.cur_node.value.id == "self":
-            new_name = self.define_name("attribute", self.cur_node.attr)
-            self.cur_node.attr = new_name
+        is_assigning = "targets" in self.parent_name
+        is_self = isinstance(self.cur_node.value, ast.Name) and self.cur_node.value.id == "self"
+        if is_self:
+            if is_assigning:
+                new_name = self.define_name("attribute", self.cur_node.attr,
+                                            scope=self.class_scope, typenames=self.class_variables)
+                self.cur_node.attr = new_name
+            else:
+                self.check_and_replace(self.cur_node, typenames=self.class_variables,
+                                       scope=self.class_scope, class_scope=True)
 
-        self.check_and_replace(self.cur_node.value)
+        else:
+            self.check_and_replace(self.cur_node.value)
+
+        # Now handle attributes on other classes
+        if isinstance(self.cur_node.value, ast.Name):
+            target_name = self.lookup_name(self.scope, self.scope_variables, self.cur_node.value.id)
+            if target_name is not None:
+                class_scope = self.lookup_class_scope(self.scope, target_name)
+                if class_scope is not None:
+                    self.check_and_replace(self.cur_node, typenames=self.class_variables, scope=class_scope)
 
     def pre_Slice(self):
         self.check_and_replace(self.cur_node.lower)
@@ -189,12 +296,18 @@ class ASTWalker(astor.TreeWalk):
     def pre_For(self):
         self.begin_scope("For")
         self.process_assign_target(self.cur_node.target)
+        self.check_and_replace(self.cur_node.iter)
 
     def post_For(self):
         self.end_scope()
 
     def pre_If(self):
         self.check_and_replace(self.cur_node.test)
+        self.check_and_replace(self.cur_node.body)
+        self.check_and_replace(self.cur_node.orelse)
+
+    def pre_IfExp(self):
+        self.pre_If()
 
     def pre_Call(self):
         if isinstance(self.cur_node.func, ast.Attribute):
@@ -204,6 +317,7 @@ class ASTWalker(astor.TreeWalk):
 
         for arg in self.cur_node.args:
             self.check_and_replace(arg)
+
 
     def pre_Name(self):
         pass
