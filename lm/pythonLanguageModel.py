@@ -3,6 +3,8 @@ from __future__ import print_function
 from __future__ import division
 
 import gc
+
+import prebatcher
 import pyreader
 import tensorflow as tf
 import pickle
@@ -13,13 +15,13 @@ import tempfile
 import datetime
 
 from Trainer import Trainer
-from tfrnn.batcher import QueuedSequenceBatcher, SimpleBatcher
+from tfrnn.batcher import QueuedSequenceBatcher, SimpleBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
 from hooks import PerplexityHook, GeneratorHook
 
 from tfrnn.util import save_model
 from tfrnn.util import load_model
-from model import Model
+from model import BasicModel
 from glob import iglob
 
 flags = tf.flags
@@ -28,6 +30,7 @@ flags.DEFINE_string("data_path", "/Users/avishkar/pythonRepos", "data path")
 flags.DEFINE_boolean("train", False, "train the model")
 flags.DEFINE_boolean("test", False, "test the model")
 flags.DEFINE_boolean("preprocess", False, "Proprocess data")
+flags.DEFINE_boolean("prebatch", False, "Pre-batch and split the data")
 flags.DEFINE_boolean("debug", False, "Use debug config")
 flags.DEFINE_integer("seq_length", 100, "Sequence length")
 flags.DEFINE_integer("batch_size", 100, "Batch size")
@@ -67,7 +70,7 @@ class DebugConfig(object):
     num_layers = 2
     hidden_size = 200
     input_size = 200
-    max_epoch = 5
+    max_epoch = 20
     keep_prob = 0.9
     beam_width = 3
     oov_threshold = 1
@@ -91,9 +94,9 @@ def train(data_path, config):
         print("Vocab size: %d" % vocab_size)
         sys.stdout.flush()
 
-        train_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_train_data.dat.part*'))]
+        train_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'prebatched_train_data.part*'))]
         print("Found %d partitions for training data" % len(train_files))
-        valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'all_valid_data.dat.part*'))]
+        valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'prebatched_valid_data.part*'))]
         print("Found %d partitions for validation data" % len(valid_files))
 
         if config.copy_temp:
@@ -105,16 +108,16 @@ def train(data_path, config):
         config.vocab_size = vocab_size
         testconfig.vocab_size = vocab_size
 
-        train_batcher = QueuedSequenceBatcher(train_files, config.input_seq_length, config.batch_size, description="train")
-        valid_batcher = QueuedSequenceBatcher(valid_files, config.input_seq_length, config.batch_size, description="valid")
+        train_batcher = PreBatched(train_files, config.batch_size, description="train")
+        valid_batcher = PreBatched(valid_files, config.batch_size, description="valid")
 
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
         with tf.variable_scope("model", reuse=None, initializer=initializer):
-            m = Model(is_training=True, config=config)
+            m = BasicModel(is_training=True, config=config)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
-            mvalid = Model(is_training=False, config=config)
-            mtest = Model(is_training=False, config=testconfig)
+            mvalid = BasicModel(is_training=False, config=config)
+            mtest = BasicModel(is_training=False, config=testconfig)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
@@ -172,7 +175,7 @@ def test(data_path, config):
 
     with tf.Graph().as_default(), tf.Session() as session:
         with tf.variable_scope("model"):
-            model = Model(is_training=False, config=config)
+            model = BasicModel(is_training=False, config=config)
 
         state = session.run(model.initial_state)
 
@@ -257,6 +260,10 @@ def write_partitions(partitions, filename_base):
         counter += 1
 
 
+def prebatch(data_path, config):
+    prebatcher.prebatch(data_path, config)
+
+
 if __name__ == "__main__":
     config = DebugConfig() if FLAGS.debug else ModelConfig()
 
@@ -275,5 +282,8 @@ if __name__ == "__main__":
     if FLAGS.preprocess:
         preprocess(FLAGS.data_path, config)
 
-    if not FLAGS.train and not FLAGS.test and not FLAGS.preprocess:
-        print("Neither train, test nor preprocess has been specified, so not running anything")
+    if FLAGS.prebatch:
+        prebatch(FLAGS.data_path, config)
+
+    if not FLAGS.train and not FLAGS.test and not FLAGS.preprocess and not FLAGS.prebatch:
+        print("Neither train, test, preprocess nor prebatch has been specified, so not running anything")
