@@ -49,7 +49,7 @@ class GeneratorHook(Hook):
         self.sample_length = sample_length
         self.map = map
         self.inverse_map = {v: k for k, v in map.items()}
-        self.test_cases = [["class"]]
+        self.test_cases = [["class"], ["def"], ["for"], ["if"]]
 
     def __call__(self, sess, epoch, iteration, model, loss, _):
         if iteration == 0 and epoch % self.at_every_epoch == 0:
