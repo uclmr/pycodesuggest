@@ -2,8 +2,7 @@ from __future__ import absolute_import
 from __future__ import print_function
 from __future__ import division
 
-import gc
-
+import evaluation
 import prebatcher
 import pyreader
 import tensorflow as tf
@@ -15,12 +14,11 @@ import tempfile
 import datetime
 
 from Trainer import Trainer
-from tfrnn.batcher import QueuedSequenceBatcher, SimpleBatcher, PreBatched
+from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
-from hooks import PerplexityHook, GeneratorHook
+from hooks import PerplexityHook
 
 from tfrnn.util import save_model
-from tfrnn.util import load_model
 from model import BasicModel
 from glob import iglob
 
@@ -31,14 +29,20 @@ flags.DEFINE_boolean("train", False, "train the model")
 flags.DEFINE_boolean("test", False, "test the model")
 flags.DEFINE_boolean("preprocess", False, "Proprocess data")
 flags.DEFINE_boolean("prebatch", False, "Pre-batch and split the data")
+flags.DEFINE_boolean("vocab", False, "Generate vocab")
+flags.DEFINE_string("list_file", "train_files.txt", "Name of the list file found in data_path")
+flags.DEFINE_string("vocab_file", "mapping.map", "Name of the vocab file in data_path")
+flags.DEFINE_string("output_file", None, "Name of the output file")
 flags.DEFINE_boolean("debug", False, "Use debug config")
 flags.DEFINE_integer("seq_length", 100, "Sequence length")
 flags.DEFINE_integer("batch_size", 100, "Batch size")
-flags.DEFINE_integer("num_partitions", 5, "Data partitions")
+flags.DEFINE_integer("num_partitions", None, "Data partitions")
+flags.DEFINE_boolean("use_prebatched", True, "Use prebatched data")
 flags.DEFINE_boolean("copy_temp", False, "Copy data to local temp directory")
+flags.DEFINE_integer("oov_threshold", None, "Out of vocabulary threshold")
+flags.DEFINE_integer("epochs", None, "Number of epochs to run")
 
 FLAGS = flags.FLAGS
-
 
 ####################################
 #            CONFIG                #
@@ -86,7 +90,7 @@ def train(data_path, config):
     t0 = datetime.datetime.now()
 
     with tf.Graph().as_default(), tf.Session() as session:
-        word_to_id_path = os.path.join(data_path, "mapping.map")
+        word_to_id_path = os.path.join(data_path, config.vocab_file)
         with open(word_to_id_path, "rb") as f:
             word_to_id = pickle.load(f)
 
@@ -94,10 +98,20 @@ def train(data_path, config):
         print("Vocab size: %d" % vocab_size)
         sys.stdout.flush()
 
-        train_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'prebatched_train_data.part*'))]
-        print("Found %d partitions for training data" % len(train_files))
-        valid_files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], 'prebatched_valid_data.part*'))]
-        print("Found %d partitions for validation data" % len(valid_files))
+        train_pattern = 'prebatched_train_data.part*' if config.use_prebatched else 'all_train_data.dat.part*'
+        valid_pattern = 'prebatched_valid_data.part*' if config.use_prebatched else 'all_valid_data.dat.part*'
+
+        def get_file_list(pattern, description):
+            files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], pattern))]
+            print("Found %d%s partitions for %s data"
+                  % (len(files), " prebatched" if config.use_prebatched else "", description))
+            if config.num_partitions:
+                print("But only using %d due to num_partitions parameter" % config.num_partitions)
+            files = files[:config.num_partitions]
+            return files
+
+        train_files = get_file_list(train_pattern, "train")
+        valid_files = get_file_list(valid_pattern, "valid")
 
         if config.copy_temp:
             temp_dir = tempfile.mkdtemp()
@@ -108,8 +122,10 @@ def train(data_path, config):
         config.vocab_size = vocab_size
         testconfig.vocab_size = vocab_size
 
-        train_batcher = PreBatched(train_files, config.batch_size, description="train")
-        valid_batcher = PreBatched(valid_files, config.batch_size, description="valid")
+        train_batcher = PreBatched(train_files, config.batch_size, description="train") if config.use_prebatched \
+            else QueuedSequenceBatcher(train_files, config.input_seq_length, config.batch_size, description="train")
+        valid_batcher = PreBatched(valid_files, config.batch_size, description="valid") if config.use_prebatched \
+            else QueuedSequenceBatcher(valid_files, config.input_seq_length, config.batch_size, description="valid")
 
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
@@ -117,18 +133,18 @@ def train(data_path, config):
             m = BasicModel(is_training=True, config=config)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
             mvalid = BasicModel(is_training=False, config=config)
-            mtest = BasicModel(is_training=False, config=testconfig)
+            # mtest = BasicModel(is_training=False, config=testconfig)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
-        test_generator = GeneratorHook(mtest, word_to_id)
+        # test_generator = GeneratorHook(mtest, word_to_id)
 
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
             valid_perplexity,
             SaveModelHook("./out/model/savetemp/", 0, 1),
-            test_generator
+            # test_generator
         ]
 
         trainer = Trainer(m.optimizer, config.max_epoch, hooks, m, m.train_op)
@@ -154,6 +170,11 @@ def copy_temp_files(files, temp_dir):
         temp_files.append(target_file)
     return temp_files
 
+
+def test2(data_path, config):
+    evaluation.eval(data_path, config)
+
+'''
 def test(data_path, config):
     model_path = './out/model/latest/'
 
@@ -199,54 +220,22 @@ def test(data_path, config):
         # for path in paths:
         #    tokens = [inv_map[token_id] for token_id in path]
         #    print(" ".join(tokens))
-
-
-def calc_k_accuracy(batcher, model, config, session, k):
-    shaped_targets = tf.reshape(model.targets, [config.batch_size * config.input_seq_length])
-    top_k_op = tf.nn.in_top_k(model.predict, shaped_targets, k)
-    state = session.run(model.initial_state)
-
-    total = 0
-    correct = 0
-
-    for values in batcher:
-        state, result = session.run([model.final_state, top_k_op], {
-            model.input_data: values[0],
-            model.targets: values[1],
-            model.initial_state: state
-        })
-        if total % (config.batch_size * config.input_seq_length * 10) == 0:
-            print("Processed %d" % total)
-            sys.stdout.flush()
-
-        total += len(result)
-        correct += result.sum()
-
-    print("Accuracy: %f" % (float(correct) / total))
+'''
 
 
 def preprocess(data_path, config):
-    train_path = os.path.join(data_path, "train_files.txt")
-    valid_path = os.path.join(data_path, "valid_files.txt")
-    train_raw = pyreader.read_data(data_path, train_path)
-    word_to_id = pyreader.build_vocab(train_raw, config.oov_prob, config.oov_threshold)
-    outpath = os.path.join(data_path, "mapping.map")
-    with open(outpath, "wb") as f:
-        pickle.dump(word_to_id, f)
+    if config.output_file is None:
+        print("Output file parameter needed, aborting...")
+        sys.exit()
 
-    print("Vocab size: %d" % len(word_to_id))
-    print("Generated file %s" % outpath)
+    word_to_id_path = os.path.join(data_path, config.vocab_file)
+    with open(word_to_id_path, "rb") as f:
+        word_to_id = pickle.load(f)
 
-    train_raw = None
-    gc.collect()
-
-    train_data = pyreader.get_data(data_path, train_path, config.input_seq_length, word_to_id)
-    write_partitions(pyreader.partition_data(train_data, config.num_partitions),
-                     os.path.join(data_path, "all_train_data.dat"))
-
-    valid_data = pyreader.get_data(data_path, valid_path, config.input_seq_length, word_to_id)
-    write_partitions(pyreader.partition_data(valid_data, config.num_partitions),
-                     os.path.join(data_path, "all_valid_data.dat"))
+    list_file = os.path.join(data_path, config.list_file)
+    data = pyreader.get_data(data_path, list_file, config.input_seq_length, word_to_id)
+    write_partitions(pyreader.partition_data(data, config.num_partitions),
+                     os.path.join(data_path, config.output_file))
 
 
 def write_partitions(partitions, filename_base):
@@ -264,6 +253,32 @@ def prebatch(data_path, config):
     prebatcher.prebatch(data_path, config)
 
 
+def vocab(data_path, config):
+    print("Generating vocab file %s from from files in %s" % (config.vocab_file, config.list_file))
+    list_file = os.path.join(data_path, config.list_file)
+    data_raw = pyreader.read_data(data_path, list_file)
+    word_to_id = pyreader.build_vocab(data_raw, config.oov_prob, config.oov_threshold)
+    outpath = os.path.join(data_path, config.vocab_file)
+    with open(outpath, "wb") as f:
+        pickle.dump(word_to_id, f)
+
+    print("Vocab size: %d" % len(word_to_id))
+    print("Generated file %s" % outpath)
+
+
+mode_flags = {
+    "train": (FLAGS.train, train),
+    "test": (FLAGS.test, test2),
+    "preprocess": (FLAGS.preprocess, preprocess),
+    "prebatch": (FLAGS.prebatch, prebatch),
+    "vocab": (FLAGS.vocab, vocab)
+}
+
+override_flags = {
+    "epochs": "max_epoch",
+    "oov_threshold": "oov_threshold"
+}
+
 if __name__ == "__main__":
     config = DebugConfig() if FLAGS.debug else ModelConfig()
 
@@ -272,18 +287,19 @@ if __name__ == "__main__":
     config.batch_size = FLAGS.batch_size
     config.num_partitions = FLAGS.num_partitions
     config.copy_temp = FLAGS.copy_temp
+    config.list_file = FLAGS.list_file
+    config.vocab_file = FLAGS.vocab_file
+    config.output_file = FLAGS.output_file
+    config.use_prebatched = FLAGS.use_prebatched
 
-    if FLAGS.train:
-        train(FLAGS.data_path, config)
+    for flag in mode_flags:
+        if mode_flags[flag][0]:
+            mode_flags[flag][1](FLAGS.data_path, config)
 
-    if FLAGS.test:
-        test(FLAGS.data_path, config)
+    for flag in override_flags:
+        if getattr(FLAGS, flag):
+            setattr(config, override_flags[flag], getattr(FLAGS, flag))
 
-    if FLAGS.preprocess:
-        preprocess(FLAGS.data_path, config)
-
-    if FLAGS.prebatch:
-        prebatch(FLAGS.data_path, config)
-
-    if not FLAGS.train and not FLAGS.test and not FLAGS.preprocess and not FLAGS.prebatch:
-        print("Neither train, test, preprocess nor prebatch has been specified, so not running anything")
+    if all(not flag[0] for flag in mode_flags.values()):
+        print("No valid run mode argument specified, not doing anything")
+        print("You must specify one of %s " % ", ".join(mode_flags.keys()))

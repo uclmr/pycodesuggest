@@ -90,7 +90,7 @@ def get_data(path, listfile, seq_length, word_to_id):
 
 
 # Partition data based on the sequence lengths:
-def partition_data(data, num_partitions):
+'''def partition_data(data, num_partitions):
     def split(a, n):
         k, m = len(a) // n, len(a) % n
         return (a[i * k + min(i, m):(i + 1) * k + min(i + 1, m)] for i in range(n))
@@ -107,16 +107,35 @@ def partition_data(data, num_partitions):
                 break
 
     return buckets
+'''
+
+
+def partition_data(data, num_partitions):
+    total_sequences = sum([c.num_sequences for c in data])
+    bucket_size = total_sequences // num_partitions
+    data = sorted(data, key=lambda c: c.num_sequences)
+    buckets = {}
+    counter = 0
+    for i in range(num_partitions):
+        bucket = []
+        assigned_sequences = 0
+        while assigned_sequences < bucket_size and counter < len(data):
+            bucket.append(data[counter])
+            assigned_sequences += data[counter].num_sequences
+            counter += 1
+        buckets[i] = bucket
+
+    return buckets
+
 
 if __name__ == "__main__":
     path = "/Users/avishkar/pythonRepos"
     listfile = "/Users/avishkar/pythonRepos/valid_files.txt"
     raw_data = read_data(path, listfile)
     word_to_id = build_vocab(raw_data, 1, 1)
-    print(raw_data)
     data = get_data(path, listfile, 20, word_to_id)
-    print(data[0].inputs)
-    print(data[0].num_sequences)
-    buckets = partition_data(data, 5)
-    print(buckets)
+    print("Number of files: %d, Number of sequences in first file: %d" % (len(data), data[0].num_sequences))
+    buckets = partition_data(data, 2)
+    print("Bucket sizes:")
+    print([(k, len(buckets[k])) for k in buckets])
 

@@ -5,7 +5,6 @@ import sys
 import threading
 import tokenize
 from glob import glob
-import astor
 import parser
 import numpy as np
 
@@ -15,7 +14,7 @@ import time
 
 import datawriter
 import pyreader
-from model import Model
+from model import BasicModel
 
 
 def read_data(path):
@@ -74,15 +73,7 @@ def data_test():
         coord.join(threads)
 
 
-if __name__ == "__main__":
-    #path = "/Volumes/SAMSUNG/pythonRepos"
-    #file_count, line_count = read_data(path)
-    #print("File count: %d" % file_count)
-    #print("Line count: %d" % line_count)
-    #ast_test()
 
-    path = "/Users/avishkar/pythonRepos"
-    data_test()
 
 
 
@@ -138,7 +129,6 @@ def train_2(data_path, config):
 
         coord.join(threads)
         session.close()
-
 
 
 def process_data(data_path, config):
@@ -207,3 +197,21 @@ def load_data_into_queue(path, listfile, session, model, seq_length, word_to_id)
 
         except:
             print("Error when tokenizing %s: %s" % (filename, sys.exc_info()[0]))
+
+
+def testing():
+    with open("/Volumes/SAMSUNG/pythonRepos/buckyroberts/Source-Code-from-Tutorials/Python/26_workingsolution_python.py") as f:
+        print(len(f.readlines()))
+
+
+
+
+if __name__ == "__main__":
+    #path = "/Volumes/SAMSUNG/pythonRepos"
+    #file_count, line_count = read_data(path)
+    #print("File count: %d" % file_count)
+    #print("Line count: %d" % line_count)
+    #ast_test()
+
+    testing()
+
