@@ -15,11 +15,11 @@ import datetime
 
 from Trainer import Trainer
 from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
-from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
+from tfrnn.hooks import SpeedHook, LossHook
 from hooks import PerplexityHook
 
 from tfrnn.util import save_model
-from model import BasicModel, AttentionModel, AttentionModel2
+from model import BasicModel, AttentionModel
 from glob import iglob
 
 flags = tf.flags
@@ -39,57 +39,24 @@ flags.DEFINE_integer("batch_size", 100, "Batch size")
 flags.DEFINE_integer("num_partitions", None, "Data partitions")
 flags.DEFINE_boolean("use_prebatched", True, "Use prebatched data")
 flags.DEFINE_boolean("copy_temp", False, "Copy data to local temp directory")
-flags.DEFINE_integer("oov_threshold", None, "Out of vocabulary threshold")
-flags.DEFINE_integer("epochs", None, "Number of epochs to run")
+flags.DEFINE_integer("oov_threshold", 10, "Out of vocabulary threshold")
+flags.DEFINE_integer("epochs", 50, "Number of epochs to run")
+flags.DEFINE_boolean("attention", False, "Use the attention model")
+flags.DEFINE_float("init_scale", 0.1, "Initialisation scale")
+flags.DEFINE_integer("max_grad_norm", 5, "Maximum norm for gradients")
+flags.DEFINE_integer("num_layers", 1, "Number of LSTM layers")
+flags.DEFINE_integer("hidden_size", 200, "Size of hidden state")
+flags.DEFINE_float("keep_prob", 0.9, "1 - probability of dropout of input")
+flags.DEFINE_integer("num_samples", 100, "Number of samples for sampled softmax")
+flags.DEFINE_boolean("status_iterations", 1000, "Number of iterations before status messages are displayed")
+flags.DEFINE_integer("max_attention", 10, "Maximum size of attention matrix")
+flags.DEFINE_float("learning_rate", 1.0, "Gradient Descent Learning Rate")
+flags.DEFINE_float("lr_decay", 0.9, "Learning rate decay factor")
 
 FLAGS = flags.FLAGS
 
-####################################
-#            CONFIG                #
-####################################
 
-
-class ModelConfig(object):
-    init_scale = 0.1
-    max_grad_norm = 5
-    num_layers = 1
-    hidden_size = 200
-    input_size = 200
-    max_epoch = 10
-    keep_prob = 0.9
-    beam_width = 3
-    oov_threshold = 20
-    oov_prob = 1
-    debug = False
-    num_samples = 100
-    status_iterations = 1000
-    batch_size = 1
-    input_seq_length = 1
-    output_seq_length = 1
-    max_attention = 10
-
-
-class DebugConfig(object):
-    init_scale = 0.1
-    max_grad_norm = 5
-    num_layers = 1
-    hidden_size = 5
-    input_size = 5
-    max_epoch = 1
-    keep_prob = 0.9
-    beam_width = 3
-    oov_threshold = 0
-    oov_prob = 0.5
-    debug = True
-    num_samples = 100
-    status_iterations = 100
-    max_attention = 5
-
-
-####################################
 def train(data_path, config):
-    testconfig = ModelConfig()
-
     with tf.Graph().as_default(), tf.Session() as session:
         word_to_id_path = os.path.join(data_path, config.vocab_file)
         with open(word_to_id_path, "rb") as f:
@@ -104,6 +71,11 @@ def train(data_path, config):
 
         def get_file_list(pattern, description):
             files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], pattern))]
+
+            if len(files) == 0:
+                print("No partitions found for %s data, can't run training...")
+                sys.exit()
+
             print("Found %d%s partitions for %s data"
                   % (len(files), " prebatched" if config.use_prebatched else "", description))
             if config.num_partitions:
@@ -121,22 +93,20 @@ def train(data_path, config):
             valid_files = copy_temp_files(valid_files, temp_dir)
 
         config.vocab_size = vocab_size
-        testconfig.vocab_size = vocab_size
 
         train_batcher = PreBatched(train_files, config.batch_size, description="train") if config.use_prebatched \
-            else QueuedSequenceBatcher(train_files, config.input_seq_length, config.batch_size, description="train")
+            else QueuedSequenceBatcher(train_files, config.seq_length, config.batch_size, description="train")
         valid_batcher = PreBatched(valid_files, config.batch_size, description="valid") if config.use_prebatched \
-            else QueuedSequenceBatcher(valid_files, config.input_seq_length, config.batch_size, description="valid")
+            else QueuedSequenceBatcher(valid_files, config.seq_length, config.batch_size, description="valid")
 
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
         with tf.variable_scope("model", reuse=None, initializer=initializer):
-            m = AttentionModel(is_training=True, config=config)
-            # m = BasicModel(is_training=True, config=config)
+            m = AttentionModel(is_training=True, config=config) if config.attention \
+                else BasicModel(is_training=True, config=config)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
-            mvalid = AttentionModel(is_training=False, config=config)
-            # mvalid = BasicModel(is_training=False, config=config)
-            # mtest = BasicModel(is_training=False, config=testconfig)
+            mvalid = AttentionModel(is_training=False, config=config) if config.attention \
+                else BasicModel(is_training=False, config=config)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
@@ -150,8 +120,8 @@ def train(data_path, config):
             # test_generator
         ]
 
-        trainer = Trainer(m.optimizer, config.max_epoch, hooks, m, m.train_op)
-        trainer(train_batcher, m.loss, session)
+        trainer = Trainer(m.optimizer, config.epochs, hooks, m, m.train_op)
+        trainer(train_batcher, m.loss, session, config.learning_rate, config.lr_decay)
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
@@ -233,11 +203,12 @@ def preprocess(data_path, config):
         word_to_id = pickle.load(f)
 
     list_file = os.path.join(data_path, config.list_file)
-    data = pyreader.get_data(data_path, list_file, config.input_seq_length, word_to_id)
+    data = pyreader.get_data(data_path, list_file, config.seq_length, word_to_id)
     write_partitions(pyreader.partition_data(data, config.num_partitions),
                      os.path.join(data_path, config.output_file))
 
     # DEBUGGING
+    '''
     inv_map = {v: k for k, v in word_to_id.items()}
     counter = 0
     for datum in data:
@@ -247,6 +218,7 @@ def preprocess(data_path, config):
             for pair in zip(tokens, flags):
                 f.write("%s : %s\n" % pair)
         counter += 1
+    '''
 
 
 
@@ -270,7 +242,7 @@ def vocab(data_path, config):
     list_file = os.path.join(data_path, config.list_file)
     data_raw, _ = pyreader.read_data(data_path, list_file)
     data_raw = [[t[0] for t in file_tokens] for file_tokens in data_raw]
-    word_to_id = pyreader.build_vocab(data_raw, config.oov_prob, config.oov_threshold)
+    word_to_id = pyreader.build_vocab(data_raw, config.oov_threshold)
     outpath = os.path.join(data_path, config.vocab_file)
     with open(outpath, "wb") as f:
         pickle.dump(word_to_id, f)
@@ -287,11 +259,6 @@ mode_flags = {
     "vocab": (FLAGS.vocab, vocab)
 }
 
-override_flags = {
-    "epochs": "max_epoch",
-    "oov_threshold": "oov_threshold"
-}
-
 flag_validations = {
     "batch_size>1": (lambda flags: flags.batch_size > 1, "Batch size must be larger than 1")
 }
@@ -304,31 +271,26 @@ def validate_flags():
             sys.exit()
 
 
+def print_flags(flags):
+    for flag in flags.__flags:
+        val = getattr(flags, flag)
+        if not isinstance(val, bool) or val:
+            print("%s=%s" % (flag, val))
+    print()
+    print()
+
+
 if __name__ == "__main__":
     validate_flags()
-    config = DebugConfig() if FLAGS.debug else ModelConfig()
-
-    config.input_seq_length = FLAGS.seq_length
-    config.output_seq_length = FLAGS.seq_length
-    config.batch_size = FLAGS.batch_size
-    config.num_partitions = FLAGS.num_partitions
-    config.copy_temp = FLAGS.copy_temp
-    config.list_file = FLAGS.list_file
-    config.vocab_file = FLAGS.vocab_file
-    config.output_file = FLAGS.output_file
-    config.use_prebatched = FLAGS.use_prebatched
+    print_flags(FLAGS)
 
     for flag in mode_flags:
         if mode_flags[flag][0]:
-            print("Running %s" % flag)
+            print("Running %s\n-------------\n" % flag)
             t0 = datetime.datetime.now()
-            mode_flags[flag][1](FLAGS.data_path, config)
+            mode_flags[flag][1](FLAGS.data_path, FLAGS)
             t1 = datetime.datetime.now()
             print("Completed %s, total time taken: %s" % (flag, t1 - t0))
-
-    for flag in override_flags:
-        if getattr(FLAGS, flag):
-            setattr(config, override_flags[flag], getattr(FLAGS, flag))
 
     if all(not flag[0] for flag in mode_flags.values()):
         print("No valid run mode argument specified, not doing anything")

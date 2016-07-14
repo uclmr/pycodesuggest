@@ -3,8 +3,6 @@ from __future__ import print_function
 from __future__ import division
 
 import tensorflow as tf
-from tensorflow.python.ops import rnn_cell
-
 import attention_rnn
 import tfutils
 
@@ -14,13 +12,12 @@ class ModelBase(object):
         self.config = config
         self.is_training = is_training
         self.batch_size = batch_size = config.batch_size
-        self.input_seq_length = input_seq_length = config.input_seq_length
-        self.output_seq_length = output_seq_length = config.output_seq_length
+        self.seq_length = seq_length = config.seq_length
         self.size = size = config.hidden_size
         self.vocab_size = vocab_size = config.vocab_size
 
-        self._input_data = input_data = tf.placeholder(tf.int64, [batch_size, input_seq_length], name="inputs")
-        self._targets = targets = tf.placeholder(tf.int64, [batch_size, output_seq_length], name="targets")
+        self._input_data = input_data = tf.placeholder(tf.int64, [batch_size, seq_length], name="inputs")
+        self._targets = targets = tf.placeholder(tf.int64, [batch_size, seq_length], name="targets")
         self._actual_lengths = tf.placeholder(tf.int64, [batch_size], name="actual_lengths")
 
         cell = self.create_cell()
@@ -43,7 +40,7 @@ class ModelBase(object):
         self._logits = tf.matmul(output, softmax_w) + softmax_b
         self._predict = tf.nn.softmax(self._logits)
 
-        labels = tf.reshape(targets, [batch_size * output_seq_length, 1])
+        labels = tf.reshape(targets, [batch_size * seq_length, 1])
 
         self._loss = tf.nn.sampled_softmax_loss(
             tf.transpose(softmax_w), softmax_b, output, labels, config.num_samples, vocab_size)
@@ -58,14 +55,23 @@ class ModelBase(object):
         grads, _ = tf.clip_by_global_norm(tf.gradients(cost, tvars),
                                           config.max_grad_norm)
 
-        self._optimizer = tf.train.AdamOptimizer()
+        self._lr = tf.Variable(0.0, trainable=False)
+        # self._optimizer = tf.train.AdamOptimizer()
+        self._optimizer = tf.train.GradientDescentOptimizer(self.lr)
         self._train_op = self._optimizer.apply_gradients(zip(grads, tvars))
+
+    def assign_lr(self, session, lr_value):
+        session.run(tf.assign(self.lr, lr_value))
 
     def create_cell(self):
         raise NotImplementedError
 
     def rnn(self, cell, inputs):
         raise NotImplementedError
+
+    @property
+    def lr(self):
+        return self._lr
 
     @property
     def input_data(self):
@@ -144,7 +150,7 @@ class AttentionModel2(BasicModel):
 
 class AttentionModel(BasicModel):
     def __init__(self, is_training, config):
-        self._is_var = tf.placeholder(tf.bool, [config.batch_size, config.input_seq_length], name="is_var")
+        self._is_var = tf.placeholder(tf.bool, [config.batch_size, config.seq_length], name="is_var")
         self.max_attention = config.max_attention
         self._attention_var_input = tf.placeholder(tf.float32,
                                                   [config.batch_size, self.max_attention, config.hidden_size],
@@ -228,12 +234,6 @@ class AttentionModel(BasicModel):
         def attention_network(att_input, att_index, mask, var_prefix):
             tf.get_variable_scope().reuse_variables()
             step_mask = mask[:, step]
-            # add_to_att_predicate = tf.equal(tf.reduce_max(tf.abs(step_mask)), tf.constant(0.0))
-            # att_input, att_index = tf.cond(add_to_att_predicate,
-            #                               lambda: (att_input, att_index),
-            #                               lambda: self.add_to_attention_input(att_input, step_input, step_mask,
-            #                                                                   att_index)
-            #                               )
             att_input, att_index = self.add_to_attention_input(att_input, step_input, step_mask, att_index)
 
             shaped_att_input = tf.reshape(att_input, [-1, self.size])
@@ -294,7 +294,7 @@ class AttentionModel(BasicModel):
             attention_var_input = self._attention_var_input
             attention_var_indices = self._attention_var_indices
 
-            for step in range(self.input_seq_length):
+            for step in range(self.seq_length):
                 if step > 0:
                     tf.get_variable_scope().reuse_variables()
 

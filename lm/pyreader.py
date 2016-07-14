@@ -46,7 +46,9 @@ def read_data(path, listfile, word_to_id=None):
                          in tokens
                          if tokenType != tokenize.COMMENT and
                          not tokenVal.startswith("'''") and
-                         not tokenVal.startswith('"""')])
+                         not tokenVal.startswith('"""') and
+                         tokenVal != ""])
+
             definition_positions.append(walker.definition_positions)
 
         except:
@@ -62,13 +64,13 @@ def preprocess(tokentype, tokenval):
     return tokenval
 
 
-def build_vocab(data, oov_prob, oov_threshold):
+def build_vocab(data, oov_threshold):
     counter = collections.Counter(list(itertools.chain(*data)))
     count_pairs = sorted(counter.items(), key=lambda x: -x[1])
 
     print("%d words pre-filtering" % len(count_pairs))
-    # remove words that occur once with probability oov_prob, effectively making them OOV
-    count_pairs = [p for p in count_pairs if p[1] > oov_threshold or random.random() > oov_prob]
+    # remove words that occur less than the threshold
+    count_pairs = [p for p in count_pairs if p[1] > oov_threshold]
     print("%d words post-filtering" % len(count_pairs))
 
     words, _ = list(zip(*count_pairs))

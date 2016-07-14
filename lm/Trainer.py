@@ -24,7 +24,7 @@ def iterate_batch(evals, model, batcher, session, hook):
             attention_var_input = model.attention_var_input_init.eval()
             attention_var_indices = model.attention_var_indices_init.eval()
 
-        counter = 0  # DEBUG
+        # counter = 0  # DEBUG
         for seq_batch in batcher.sequence_iterator(batch):
             input_data, targets, var_flags, actual_lengths = seq_batch
 
@@ -41,7 +41,7 @@ def iterate_batch(evals, model, batcher, session, hook):
             for i, (c, m) in enumerate(model.initial_state):
                 feed_dict[c], feed_dict[m] = state[i]
 
-            print("Step: %d\n%s" % (counter, feed_dict))   # DEBUG
+            # print("Step: %d\n%s" % (counter, feed_dict))   # DEBUG
             results = session.run(evals, feed_dict=feed_dict)
             state_index = num_evals
             if attention_model:
@@ -52,7 +52,7 @@ def iterate_batch(evals, model, batcher, session, hook):
             state_flat = results[state_index:]    # [c1, m1, c2, m2]
             state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
             hook(results[0:num_evals], actual_lengths)
-            counter += 1
+            # counter += 1  #  DEBUG
 
 
 class Trainer(object):
@@ -67,15 +67,15 @@ class Trainer(object):
             self.processed = 0.0
             self.iteration = 1
 
-    def __init__(self, optimizer, max_epochs, hooks, model, minimization_op=None):
+    def __init__(self, optimizer, epochs, hooks, model, minimization_op=None):
         self.loss = None
         self.optimizer = optimizer
-        self.max_epochs = max_epochs
+        self.epochs = epochs
         self.hooks = hooks
         self.minimization_op = minimization_op
         self.model = model
 
-    def __call__(self, batcher, loss, session):
+    def __call__(self, batcher, loss, session, learning_rate, lr_decay):
         self.loss = loss
         minimization_op = self.minimization_op or self.optimizer.minimize(loss)
 
@@ -85,7 +85,9 @@ class Trainer(object):
         for hook in self.hooks:
             hook(session, 0, 0, self.model.logits, 0, 0)
 
-        for epoch in range(1, self.max_epochs+1):
+        start_decaying = self.epochs // 4
+
+        for epoch in range(1, self.epochs+1):
             epoch_tracker = Trainer.Tracker()
 
             def iter_hook(results, actual_lengths):
@@ -96,6 +98,9 @@ class Trainer(object):
 
                 for hook in self.hooks:
                     hook(session, epoch, epoch_tracker.iteration, self.model, current_loss, epoch_tracker.processed)
+
+            lr = learning_rate if epoch < start_decaying else learning_rate * lr_decay
+            self.model.assign_lr(session, lr)
 
             evals = [minimization_op, loss]
             iterate_batch(evals, self.model, batcher, session, iter_hook)

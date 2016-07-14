@@ -4,8 +4,8 @@ import ast
 import random
 
 
-def get_position(node):
-    return node.lineno, node.col_offset
+def get_position(node, offset=0):
+    return node.lineno, node.col_offset + offset
 
 
 class ASTWalker(astor.TreeWalk):
@@ -124,7 +124,7 @@ class ASTWalker(astor.TreeWalk):
 
             self.linked_class_scopes[class_name].append(linked)
 
-        new_name = self.define_name("Class", self.cur_node.name, get_position(self.cur_node))
+        new_name = self.define_name("Class", self.cur_node.name, get_position(self.cur_node, 6))
         self.cur_node.name = new_name
         self.begin_scope(self.cur_node.name, class_scope=True)
         self.class_map[new_name] = self.class_scope
@@ -142,7 +142,13 @@ class ASTWalker(astor.TreeWalk):
     def pre_ExceptHandler(self):
         self.begin_scope("Exception")
         if hasattr(self.cur_node, "name"):
-            new_name = self.define_name("var", self.cur_node.name, get_position(self.cur_node))
+            offset = 11
+            if isinstance(self.cur_node.type, ast.Tuple):
+                offset += sum([len(n.id)+2 for n in self.cur_node.type.elts])
+            else:
+                offset += len(self.cur_node.type.id)
+
+            new_name = self.define_name("var", self.cur_node.name, get_position(self.cur_node, offset))
             self.cur_node.name = new_name
 
     def post_ExceptionHandler(self):
@@ -151,7 +157,7 @@ class ASTWalker(astor.TreeWalk):
     def pre_FunctionDef(self):
         name = self.cur_node.name
         if not name.startswith("__"):
-            new_name = self.define_name("function", name, get_position(self.cur_node), add_to_scopes=[self.class_scope])
+            new_name = self.define_name("function", name, get_position(self.cur_node, 4), add_to_scopes=[self.class_scope])
             self.cur_node.name = new_name
 
         self.begin_scope(name)
@@ -266,7 +272,7 @@ class ASTWalker(astor.TreeWalk):
         is_self = isinstance(self.cur_node.value, ast.Name) and self.cur_node.value.id == "self"
         if is_self:
             if is_assigning:
-                new_name = self.define_name("attribute", self.cur_node.attr, get_position(self.cur_node),
+                new_name = self.define_name("attribute", self.cur_node.attr, get_position(self.cur_node, 5),
                                             scope=self.class_scope, typenames=self.class_variables)
                 self.cur_node.attr = new_name
             else:
