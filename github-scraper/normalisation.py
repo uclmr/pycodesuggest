@@ -20,14 +20,14 @@ def normalise(path):
     map_target_path = os.path.join(base, dirname + "_map")
     processed_file_path = os.path.join(path, "processed.txt")
 
-    file_list = os.path.join(path, "test_files.txt")
+    file_list = os.path.join(path, "valid_files.txt")
 
     with open(file_list) as f:
         python_files = f.read().splitlines()
 
     # For debugging
     # python_files = ["debug/test.py"]
-    # python_files = ["daviddrysdale/python-phonenumbers/python/phonenumbers/data/region_TA.py"]
+    # python_files = ["androguard/androguard/androguard/core/api_specific_resources/api_permission_mappings/api_permission_mappings_api14.py"]
 
     processed_files = []
     initial_processed = 0

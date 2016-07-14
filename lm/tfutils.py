@@ -1,0 +1,92 @@
+import collections
+import six
+import tensorflow as tf
+
+
+def _is_sequence(seq):
+    return (isinstance(seq, collections.Sequence) and
+            not isinstance(seq, six.string_types))
+
+
+def _yield_unpacked_state(state):
+    for s in state:
+        if _is_sequence(s):
+            for si in _yield_unpacked_state(s):
+                yield si
+        else:
+            yield s
+
+
+def unpacked_state(state):
+    if not _is_sequence(state):
+        raise TypeError("state must be a sequence")
+    return list(_yield_unpacked_state(state))
+
+
+def _sequence_like(instance, args):
+    try:
+        assert isinstance(instance, tuple)
+        assert isinstance(instance._fields, collections.Sequence)
+        assert all(isinstance(f, six.string_types) for f in instance._fields)
+        # This is a namedtuple
+        return type(instance)(*args)
+    except (AssertionError, AttributeError):
+        # Not a namedtuple
+        return type(instance)(args)
+
+
+def _packed_state_with_indices(structure, flat, index):
+    packed = []
+    for s in structure:
+        if _is_sequence(s):
+            new_index, child = _packed_state_with_indices(s, flat, index)
+            packed.append(_sequence_like(s, child))
+            index = new_index
+        else:
+            packed.append(flat[index])
+            index += 1
+    return index, packed
+
+
+def packed_state(structure, state):
+    if not _is_sequence(structure):
+        raise TypeError("structure must be a sequence")
+    if not _is_sequence(state):
+        raise TypeError("state must be a sequence")
+
+    flat_structure = unpacked_state(structure)
+    if len(flat_structure) != len(state):
+        raise ValueError(
+            "Internal error: Could not pack state.  Structure had %d elements, but "
+            "state had %d elements.  Structure: %s, state: %s."
+            % (len(flat_structure), len(state), structure, state))
+
+    (_, packed) = _packed_state_with_indices(structure, state, 0)
+    return _sequence_like(structure, packed)
+
+
+def shift_tensor(t):
+    """
+    Shift a tensor along its first dimension
+    """
+
+    shape = tf.shape(t)
+    left_start = tf.concat(0, [[1], tf.zeros([tf.shape(shape)[0]-1], tf.int32)])
+    left_shape = tf.concat(0, [[shape[0]-1], shape[1:]])
+    zeros = tf.concat(0, [[1], shape[1:]])
+    t = tf.slice(t, left_start, left_shape)
+    t = tf.concat(0, [t, tf.zeros(zeros, tf.float32)])
+    return t
+
+
+def replace_matrix_row(matrix, index, row_vector, row_size=None, col_size=None):
+    """
+    Replace the row index in matrix with row_vector
+    """
+
+    row_size = row_size or tf.shape(matrix)[0]
+    col_size = col_size or tf.shape(matrix)[1]
+
+    left = tf.slice(matrix, [0, 0], [index, col_size])
+    right = tf.slice(matrix, [index + 1, 0], [row_size - index - 1, col_size])
+    return tf.concat(0, [left, tf.expand_dims(row_vector, 0), right])

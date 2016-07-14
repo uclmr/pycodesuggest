@@ -19,7 +19,7 @@ from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
 from hooks import PerplexityHook
 
 from tfrnn.util import save_model
-from model import BasicModel
+from model import BasicModel, AttentionModel, AttentionModel2
 from glob import iglob
 
 flags = tf.flags
@@ -52,7 +52,7 @@ FLAGS = flags.FLAGS
 class ModelConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
-    num_layers = 2
+    num_layers = 1
     hidden_size = 200
     input_size = 200
     max_epoch = 10
@@ -62,32 +62,33 @@ class ModelConfig(object):
     oov_prob = 1
     debug = False
     num_samples = 100
-    status_iterations = 10000
+    status_iterations = 1000
     batch_size = 1
     input_seq_length = 1
     output_seq_length = 1
+    max_attention = 10
 
 
 class DebugConfig(object):
     init_scale = 0.1
     max_grad_norm = 5
-    num_layers = 2
-    hidden_size = 200
-    input_size = 200
-    max_epoch = 20
+    num_layers = 1
+    hidden_size = 5
+    input_size = 5
+    max_epoch = 1
     keep_prob = 0.9
     beam_width = 3
-    oov_threshold = 1
+    oov_threshold = 0
     oov_prob = 0.5
     debug = True
-    num_samples = 10
+    num_samples = 100
     status_iterations = 100
+    max_attention = 5
 
 
 ####################################
 def train(data_path, config):
     testconfig = ModelConfig()
-    t0 = datetime.datetime.now()
 
     with tf.Graph().as_default(), tf.Session() as session:
         word_to_id_path = os.path.join(data_path, config.vocab_file)
@@ -130,9 +131,11 @@ def train(data_path, config):
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
         with tf.variable_scope("model", reuse=None, initializer=initializer):
-            m = BasicModel(is_training=True, config=config)
+            m = AttentionModel(is_training=True, config=config)
+            # m = BasicModel(is_training=True, config=config)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
-            mvalid = BasicModel(is_training=False, config=config)
+            mvalid = AttentionModel(is_training=False, config=config)
+            # mvalid = BasicModel(is_training=False, config=config)
             # mtest = BasicModel(is_training=False, config=testconfig)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
@@ -143,7 +146,7 @@ def train(data_path, config):
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
             valid_perplexity,
-            SaveModelHook("./out/model/savetemp/", 0, 1),
+            # SaveModelHook("./out/model/savetemp/", 0, 1),
             # test_generator
         ]
 
@@ -156,9 +159,6 @@ def train(data_path, config):
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)
-
-        t1 = datetime.datetime.now()
-        print("Total time taken to train: %s" % (t1 - t0))
 
 
 def copy_temp_files(files, temp_dir):
@@ -237,6 +237,18 @@ def preprocess(data_path, config):
     write_partitions(pyreader.partition_data(data, config.num_partitions),
                      os.path.join(data_path, config.output_file))
 
+    # DEBUGGING
+    inv_map = {v: k for k, v in word_to_id.items()}
+    counter = 0
+    for datum in data:
+        tokens = [inv_map[j].replace("\n", "<NEWLINE>") for i in datum.inputs for j in i]
+        flags = [flag for f in datum.var_flags for flag in f]
+        with open("/Users/avishkar/output" + str(counter) + ".txt", "w") as f:
+            for pair in zip(tokens, flags):
+                f.write("%s : %s\n" % pair)
+        counter += 1
+
+
 
 def write_partitions(partitions, filename_base):
     print("File: %s\nNumber of partitions: %d" % (filename_base, len(partitions)))
@@ -256,7 +268,8 @@ def prebatch(data_path, config):
 def vocab(data_path, config):
     print("Generating vocab file %s from from files in %s" % (config.vocab_file, config.list_file))
     list_file = os.path.join(data_path, config.list_file)
-    data_raw = pyreader.read_data(data_path, list_file)
+    data_raw, _ = pyreader.read_data(data_path, list_file)
+    data_raw = [[t[0] for t in file_tokens] for file_tokens in data_raw]
     word_to_id = pyreader.build_vocab(data_raw, config.oov_prob, config.oov_threshold)
     outpath = os.path.join(data_path, config.vocab_file)
     with open(outpath, "wb") as f:
@@ -279,7 +292,20 @@ override_flags = {
     "oov_threshold": "oov_threshold"
 }
 
+flag_validations = {
+    "batch_size>1": (lambda flags: flags.batch_size > 1, "Batch size must be larger than 1")
+}
+
+
+def validate_flags():
+    for validation in flag_validations.values():
+        if not validation[0](FLAGS):
+            print("Configuration error: %s" % validation[1])
+            sys.exit()
+
+
 if __name__ == "__main__":
+    validate_flags()
     config = DebugConfig() if FLAGS.debug else ModelConfig()
 
     config.input_seq_length = FLAGS.seq_length
@@ -294,7 +320,11 @@ if __name__ == "__main__":
 
     for flag in mode_flags:
         if mode_flags[flag][0]:
+            print("Running %s" % flag)
+            t0 = datetime.datetime.now()
             mode_flags[flag][1](FLAGS.data_path, config)
+            t1 = datetime.datetime.now()
+            print("Completed %s, total time taken: %s" % (flag, t1 - t0))
 
     for flag in override_flags:
         if getattr(FLAGS, flag):

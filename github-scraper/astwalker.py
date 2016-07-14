@@ -4,6 +4,10 @@ import ast
 import random
 
 
+def get_position(node):
+    return node.lineno, node.col_offset
+
+
 class ASTWalker(astor.TreeWalk):
 
     def init_lists(self):
@@ -22,6 +26,7 @@ class ASTWalker(astor.TreeWalk):
         self.assign = False
         self.randomise = True
         self.allocated_random = []
+        self.definition_positions = []
 
     def begin_scope(self, scope_name, class_scope=False):
         self.scope = self.scope + (scope_name,)
@@ -33,7 +38,7 @@ class ASTWalker(astor.TreeWalk):
         if class_scope:
             self.class_scope = self.class_scope[0:-1]
 
-    def define_name(self, typename, name, scope=None, typenames=None, add_to_scopes=[]):
+    def define_name(self, typename, name, position, scope=None, typenames=None, add_to_scopes=[]):
         if scope is None:
             scope = self.scope
 
@@ -47,6 +52,7 @@ class ASTWalker(astor.TreeWalk):
         identifier = self.get_random() if self.randomise else self.get_counter(typename, scope)
         new_name = typename + str(identifier)
         self.add_name_mapping(scope, typename, name, new_name)
+        self.definition_positions.append((typename, position))
 
         for scope in add_to_scopes:
             self.add_name_mapping(scope, typename, name, new_name)
@@ -109,6 +115,8 @@ class ASTWalker(astor.TreeWalk):
             elif isinstance(name, ast.Attribute):
                 name.attr = target_name
 
+
+
     def pre_ClassDef(self):
         def add_linked_class_scope(class_name, linked):
             if class_name not in self.linked_class_scopes:
@@ -116,7 +124,7 @@ class ASTWalker(astor.TreeWalk):
 
             self.linked_class_scopes[class_name].append(linked)
 
-        new_name = self.define_name("Class", self.cur_node.name)
+        new_name = self.define_name("Class", self.cur_node.name, get_position(self.cur_node))
         self.cur_node.name = new_name
         self.begin_scope(self.cur_node.name, class_scope=True)
         self.class_map[new_name] = self.class_scope
@@ -134,7 +142,7 @@ class ASTWalker(astor.TreeWalk):
     def pre_ExceptHandler(self):
         self.begin_scope("Exception")
         if hasattr(self.cur_node, "name"):
-            new_name = self.define_name("var", self.cur_node.name)
+            new_name = self.define_name("var", self.cur_node.name, get_position(self.cur_node))
             self.cur_node.name = new_name
 
     def post_ExceptionHandler(self):
@@ -143,7 +151,7 @@ class ASTWalker(astor.TreeWalk):
     def pre_FunctionDef(self):
         name = self.cur_node.name
         if not name.startswith("__"):
-            new_name = self.define_name("function", name, add_to_scopes=[self.class_scope])
+            new_name = self.define_name("function", name, get_position(self.cur_node), add_to_scopes=[self.class_scope])
             self.cur_node.name = new_name
 
         self.begin_scope(name)
@@ -168,11 +176,11 @@ class ASTWalker(astor.TreeWalk):
 
         for target in all_targets:
             if isinstance(target, ast.Name):
-                new_name = self.define_name("var", target.id)
+                new_name = self.define_name("var", target.id, get_position(target))
                 target.id = new_name
             elif isinstance(target, ast.List):
                 for name in target.elts:
-                    new_name = self.define_name("var", name.id)
+                    new_name = self.define_name("var", name.id, get_position(name))
                     name.id = new_name
 
     def pre_comprehension(self):
@@ -182,7 +190,7 @@ class ASTWalker(astor.TreeWalk):
     def pre_arguments(self):
         for arg in self.cur_node.args:
             if arg.arg not in self.ignore_names:
-                new_name = self.define_name("arg", arg.arg)
+                new_name = self.define_name("arg", arg.arg, get_position(arg))
                 arg.arg = new_name
 
     def pre_Assign(self):
@@ -192,7 +200,7 @@ class ASTWalker(astor.TreeWalk):
         ))
 
         for target in all_targets:
-            new_name = self.define_name("var", target.id)
+            new_name = self.define_name("var", target.id, get_position(target))
             target.id = new_name
 
         self.check_and_replace(self.cur_node.value)
@@ -258,7 +266,7 @@ class ASTWalker(astor.TreeWalk):
         is_self = isinstance(self.cur_node.value, ast.Name) and self.cur_node.value.id == "self"
         if is_self:
             if is_assigning:
-                new_name = self.define_name("attribute", self.cur_node.attr,
+                new_name = self.define_name("attribute", self.cur_node.attr, get_position(self.cur_node),
                                             scope=self.class_scope, typenames=self.class_variables)
                 self.cur_node.attr = new_name
             else:
@@ -290,7 +298,7 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_withitem(self):
         if hasattr(self.cur_node, "optional_vars") and isinstance(self.cur_node.optional_vars, ast.Name):
-            new_name = self.define_name("var", self.cur_node.optional_vars.id)
+            new_name = self.define_name("var", self.cur_node.optional_vars.id, get_position(self.cur_node.optional_vars))
             self.cur_node.optional_vars.id = new_name
 
     def pre_For(self):

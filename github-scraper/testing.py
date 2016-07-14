@@ -1,6 +1,7 @@
-try:
-    raise(Exception)
-except Exception as inst:
-    print(inst)
+import pickle
 
-print(inst)
+with open("/Users/avishkar/all_train_data.dat.part0", "rb") as f:
+    data = pickle.load(f)
+
+print(data)
+

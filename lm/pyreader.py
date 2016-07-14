@@ -1,11 +1,16 @@
 import tokenize
 import os
 import collections
+from io import StringIO
+
 import numpy as np
 import sys
 import random
 import itertools
 import math
+
+import astwalker
+from normalisation import get_source_tree
 
 pad_token, pad_id = "§PAD§", 0
 oov_token, oov_id = "§OOV§", 1
@@ -13,11 +18,12 @@ number_token = "§NUM§"
 
 
 class Container:
-    def __init__(self, inputs, targets, actual_lengths):
+    def __init__(self, inputs, targets, actual_lengths, var_flags):
         self.inputs = inputs
         self.targets = targets
         self.actual_lengths = actual_lengths
         self.num_sequences = len(inputs)
+        self.var_flags = var_flags
 
 
 # Reads and tokensises all python files in the given path
@@ -28,18 +34,25 @@ def read_data(path, listfile, word_to_id=None):
     mapping = (lambda x: x) if word_to_id is None else (lambda x: word_to_id.get(x, oov_id))
 
     data = []
+    definition_positions = []
     for filename in python_files:
         try:
-            with tokenize.open(filename) as f:
-                tokens = tokenize.generate_tokens(f.readline)
-                data.append([mapping(preprocess(tokenType, tokenVal)) for tokenType, tokenVal, _, _, _ in tokens
-                             if tokenType != tokenize.COMMENT and
-                             not tokenVal.startswith("'''") and
-                             not tokenVal.startswith('"""')])
+            source, tree = get_source_tree(filename)
+            tokens = list(tokenize.generate_tokens(StringIO(source).readline))
+
+            walker = astwalker.ASTWalker()
+            walker.walk(tree)
+            data.append([(mapping(preprocess(tokenType, tokenVal)), start) for tokenType, tokenVal, start, _, _
+                         in tokens
+                         if tokenType != tokenize.COMMENT and
+                         not tokenVal.startswith("'''") and
+                         not tokenVal.startswith('"""')])
+            definition_positions.append(walker.definition_positions)
+
         except:
             print("Error when tokenizing %s: %s" % (filename, sys.exc_info()[0]))
 
-    return data
+    return data, definition_positions
 
 
 def preprocess(tokentype, tokenval):
@@ -66,48 +79,36 @@ def build_vocab(data, oov_prob, oov_threshold):
 
 
 def get_data(path, listfile, seq_length, word_to_id):
-    all_data = read_data(path, listfile, word_to_id)
+    all_data, def_positions = read_data(path, listfile, word_to_id)
+    def_positions = [[t[1] for t in file_positions] for file_positions in def_positions]
     data = []
-    for filedata in all_data:
+    for j in range(len(all_data)):
+        filedata = all_data[j]
+        file_positions = def_positions[j]
+
         num_sequences = math.ceil(len(filedata) / seq_length)
         input_data = np.zeros([num_sequences, seq_length]).astype("int64")
         targets = np.zeros([num_sequences, seq_length]).astype("int64")
+        var_flags_data = np.zeros([num_sequences, seq_length]).astype("bool")
         actual_lengths = []
 
         for i in range(num_sequences):
-            x = filedata[i * seq_length:(i + 1) * seq_length]
-            y = filedata[i * seq_length + 1:(i + 1) * seq_length + 1]
+            x = [t[0] for t in filedata[i * seq_length:(i + 1) * seq_length]]
+            y = [t[0] for t in filedata[i * seq_length + 1:(i + 1) * seq_length + 1]]
+            var_flags = [t[1] in file_positions for t in filedata[i * seq_length:(i + 1) * seq_length]]
             actual_length_x = len(x)
             actual_length_y = len(y)
+
             input_data[i, :actual_length_x] = x
             targets[i, :actual_length_y] = y
+            var_flags_data[i, :actual_length_x] = var_flags
+
             actual_lengths.append(actual_length_x)
 
-        container = Container(input_data, targets, actual_lengths)
+        container = Container(input_data, targets, actual_lengths, var_flags_data)
         data.append(container)
 
     return data
-
-
-# Partition data based on the sequence lengths:
-'''def partition_data(data, num_partitions):
-    def split(a, n):
-        k, m = len(a) // n, len(a) % n
-        return (a[i * k + min(i, m):(i + 1) * k + min(i + 1, m)] for i in range(n))
-
-    max_seqs = max(data, key=lambda c: c.num_sequences).num_sequences
-    min_seqs = min(data, key=lambda c: c.num_sequences).num_sequences
-    buckets = dict([(s, []) for s in split(range(min_seqs, max_seqs+1), num_partitions)])
-    print(buckets)
-    keys = buckets.keys()
-    for datum in data:
-        for key in keys:
-            if datum.num_sequences in key:
-                buckets[key].append(datum)
-                break
-
-    return buckets
-'''
 
 
 def partition_data(data, num_partitions):
@@ -130,12 +131,12 @@ def partition_data(data, num_partitions):
 
 if __name__ == "__main__":
     path = "/Users/avishkar/pythonRepos"
-    listfile = "/Users/avishkar/pythonRepos/valid_files.txt"
-    raw_data = read_data(path, listfile)
-    word_to_id = build_vocab(raw_data, 1, 1)
+    listfile = "/Users/avishkar/pythonRepos/debug_files.txt"
+    raw_data, _ = read_data(path, listfile)
+    raw_tokens = [[t[0] for t in file] for file in raw_data]
+    word_to_id = build_vocab(raw_tokens, 1, 1)
     data = get_data(path, listfile, 20, word_to_id)
     print("Number of files: %d, Number of sequences in first file: %d" % (len(data), data[0].num_sequences))
     buckets = partition_data(data, 2)
     print("Bucket sizes:")
     print([(k, len(buckets[k])) for k in buckets])
-
