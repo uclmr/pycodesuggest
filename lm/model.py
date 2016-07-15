@@ -153,8 +153,8 @@ class AttentionModel(BasicModel):
         self._is_var = tf.placeholder(tf.bool, [config.batch_size, config.seq_length], name="is_var")
         self.max_attention = config.max_attention
         self._attention_var_input = tf.placeholder(tf.float32,
-                                                  [config.batch_size, self.max_attention, config.hidden_size],
-                                                  name="attention_var_input")
+                                                   [config.batch_size, self.max_attention, config.hidden_size],
+                                                   name="attention_var_input")
         self._attention_var_indices = tf.placeholder(tf.int32, [config.batch_size], name="attention_var_indices")
 
         self.num_tasks = 2
@@ -193,19 +193,13 @@ class AttentionModel(BasicModel):
         return self._final_attention_var_indices
 
     def add_to_attention_input(self, att_input, step_input, step_mask, indices):
-        shifted = tf.transpose(tfutils.shift_tensor(tf.transpose(att_input, [1, 0, 2])), [1, 0, 2])
-        predicate = tf.logical_and(indices >= self.compare, step_mask)
-        new_att_input = tf.select(predicate, shifted, att_input)
-        indices = tf.select(predicate, self.max_indices, indices)
-        unpacked = tf.unpack(new_att_input)
+        unpacked = tf.unpack(att_input)
         for i in range(self.batch_size):
-            unpacked[i] = tf.cond(step_mask[i],
-                                  lambda: tfutils.replace_matrix_row(
-                                      unpacked[i], indices[i], step_input[i, :], self.max_attention, self.size),
-                                  lambda: unpacked[i])
+            unpacked[i] = tfutils.replace_matrix_row(unpacked[i], indices[i], step_input[i, :], self.max_attention)
 
         new_att_input = tf.pack(unpacked)
         indices = tf.select(step_mask, indices + 1, indices)
+        new_att_input = tf.select(step_mask, new_att_input, att_input)
         return new_att_input, indices
 
     def _rnn_loop(self, step, time_tensor, sequence_length, zero_output, state, cell, state_size,

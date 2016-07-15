@@ -79,14 +79,22 @@ def shift_tensor(t):
     return t
 
 
-def replace_matrix_row(matrix, index, row_vector, row_size=None, col_size=None):
+def replace_matrix_row(matrix, index, row_vector, row_size=None):
     """
     Replace the row index in matrix with row_vector
     """
 
     row_size = row_size or tf.shape(matrix)[0]
-    col_size = col_size or tf.shape(matrix)[1]
 
-    left = tf.slice(matrix, [0, 0], [index, col_size])
-    right = tf.slice(matrix, [index + 1, 0], [row_size - index - 1, col_size])
-    return tf.concat(0, [left, tf.expand_dims(row_vector, 0), right])
+    def shift_and_append():
+        left = tf.slice(matrix, [1, 0], [-1, -1])
+        return tf.concat(0, [left, tf.expand_dims(row_vector, 0)])
+
+    def replace():
+        left = tf.slice(matrix, [0, 0], [index, -1])
+        right = tf.slice(matrix, [index + 1, 0], [row_size - index - 1, -1])
+        return tf.concat(0, [left, tf.expand_dims(row_vector, 0), right])
+
+    return tf.cond(index >= row_size,
+                   shift_and_append,
+                   replace)

@@ -99,6 +99,7 @@ def train(data_path, config):
         valid_batcher = PreBatched(valid_files, config.batch_size, description="valid") if config.use_prebatched \
             else QueuedSequenceBatcher(valid_files, config.seq_length, config.batch_size, description="valid")
 
+        t0 = datetime.datetime.now()
         initializer = tf.random_uniform_initializer(-config.init_scale,
                                                     config.init_scale)
         with tf.variable_scope("model", reuse=None, initializer=initializer):
@@ -119,7 +120,8 @@ def train(data_path, config):
             # SaveModelHook("./out/model/savetemp/", 0, 1),
             # test_generator
         ]
-
+        t1 = datetime.datetime.now()
+        print("Building models took: %s" % (t1 - t0))
         trainer = Trainer(m.optimizer, config.epochs, hooks, m, m.train_op)
         trainer(train_batcher, m.loss, session, config.learning_rate, config.lr_decay)
 
