@@ -4,7 +4,6 @@ from __future__ import division
 
 import tensorflow as tf
 import attention_rnn
-import tfutils
 
 
 class ModelBase(object):
@@ -140,27 +139,11 @@ class BasicModel(ModelBase):
                                  initial_state=self._initial_state)
 
 
-class AttentionModel2(BasicModel):
-    def __init__(self, is_training, config):
-        super(AttentionModel2, self).__init__(is_training, config)
-
-    def rnn(self, cell, inputs):
-        return attention_rnn.rnn(cell, inputs, self.initial_state, self.actual_lengths)
-
-
 class AttentionModel(BasicModel):
     def __init__(self, is_training, config):
         self._is_var = tf.placeholder(tf.bool, [config.batch_size, config.seq_length], name="is_var")
-        self.max_attention = config.max_attention
-        self._attention_var_input = tf.placeholder(tf.float32,
-                                                   [config.batch_size, self.max_attention, config.hidden_size],
-                                                   name="attention_var_input")
-        self._attention_var_indices = tf.placeholder(tf.int32, [config.batch_size], name="attention_var_indices")
-
-        self.num_tasks = 2
-
-        self.compare = tf.tile(tf.constant([self.max_attention]), [2])
-        self.max_indices = tf.tile(tf.constant([self.max_attention - 1]), [config.batch_size])
+        self._max_attention = config.max_attention
+        self._num_tasks = 2
 
         super(AttentionModel, self).__init__(is_training, config)
 
@@ -168,157 +151,13 @@ class AttentionModel(BasicModel):
     def var_mask(self):
         return self._is_var
 
-    @property
-    def attention_var_input(self):
-        return self._attention_var_input
-
-    @property
-    def attention_var_indices(self):
-        return self._attention_var_indices
-
-    @property
-    def attention_var_input_init(self):
-        return tf.zeros([self.batch_size, self.max_attention, self.size])
-
-    @property
-    def attention_var_indices_init(self):
-        return tf.zeros([self.batch_size])
-
-    @property
-    def final_attention_var_input(self):
-        return self._final_attention_var_input
-
-    @property
-    def final_attention_var_indices(self):
-        return self._final_attention_var_indices
-
-    def add_to_attention_input(self, att_input, step_input, step_mask, indices):
-        unpacked = tf.unpack(att_input)
-        for i in range(self.batch_size):
-            unpacked[i] = tfutils.replace_matrix_row(unpacked[i], indices[i], step_input[i, :], self.max_attention)
-
-        new_att_input = tf.pack(unpacked)
-        indices = tf.select(step_mask, indices + 1, indices)
-        new_att_input = tf.select(step_mask, new_att_input, att_input)
-        return new_att_input, indices
-
-    def _rnn_loop(self, step, time_tensor, sequence_length, zero_output, state, cell, state_size,
-                  inputs, var_mask, att_var_input, att_var_index):
-        state_list = list(tfutils.unpacked_state(state))
-        state_shape = [s.get_shape() for s in state_list]
-        copy_cond = (time_tensor >= sequence_length)
-
-        def _copy_some_through(new_output, new_state):
-            return ([tf.select(copy_cond, zero_output, new_output)] +
-                    [tf.select(copy_cond, old_s, new_s)
-                     for (old_s, new_s) in zip(state_list, new_state)])
-
-        step_input = inputs[:, step, :]
-        new_output, new_state = cell(step_input, state)
-        new_state = (list(tfutils.unpacked_state(new_state)))
-        lm_output_and_state = _copy_some_through(new_output, new_state)
-        (lm_output, final_state) = (
-            lm_output_and_state[0], lm_output_and_state[1:])
-
-        lm_output.set_shape(zero_output.get_shape())
-        for final_state_i, state_shape_i in zip(final_state, state_shape):
-            final_state_i.set_shape(state_shape_i)
-
-        # Attention Network
-        def attention_network(att_input, att_index, mask, var_prefix):
-            tf.get_variable_scope().reuse_variables()
-            step_mask = mask[:, step]
-            att_input, att_index = self.add_to_attention_input(att_input, step_input, step_mask, att_index)
-
-            shaped_att_input = tf.reshape(att_input, [-1, self.size])
-            m1 = tf.matmul(shaped_att_input, tf.get_variable(var_prefix + "w_v"))
-            tiled_state = tf.tile(tf.expand_dims(final_state_i, 1), [1, self.max_attention, 1])
-            shaped_state = tf.reshape(tiled_state, [-1, self.size])
-            m2 = tf.matmul(shaped_state, tf.get_variable(var_prefix + "w_h"))
-            m = tf.tanh(m1 + m2)
-            alpha = tf.nn.softmax(tf.matmul(m, tf.reshape(tf.get_variable(var_prefix + "w"), [-1, 1])))
-            alpha = tf.reshape(alpha, [self.batch_size, 1, self.max_attention])
-            attention = tf.batch_matmul(alpha, att_input)
-            attention = tf.squeeze(attention)
-            return attention, att_input, att_index
-
-        def attention_weighted_output():
-            var_attention, new_att_var_input, new_att_var_index = \
-                attention_network(att_var_input, att_var_index, var_mask, "att_var_")
-
-            # Combine language model output with attention mechanisms
-            lmda = tf.nn.softmax(tf.matmul(final_state_i, tf.get_variable("task_softmax_w")) +
-                                 tf.tile(
-                                     tf.expand_dims(tf.get_variable("task_softmax_b"), 0),
-                                     [self.batch_size, 1]))
-
-            lmda = tf.expand_dims(lmda, 2)
-
-            task_outputs = tf.transpose(tf.pack([lm_output, var_attention]), [1, 2, 0])
-            final = tf.squeeze(tf.batch_matmul(task_outputs, lmda))
-            return final, new_att_var_input, new_att_var_index
-
-        att_output, new_var_input, new_var_index = attention_weighted_output()
-        final_output = tf.select(copy_cond, lm_output, att_output)
-
-        return (
-            final_output,
-            tfutils.packed_state(structure=state_size, state=final_state),
-            new_var_input,
-            new_var_index
-        )
+    def create_cell(self):
+        cell = super(AttentionModel, self).create_cell()
+        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, 2)
+        return cell
 
     def rnn(self, cell, inputs):
-        state = self.initial_state
-        outputs = []
-
-        with tf.variable_scope("RNN"):
-            # Define RNN variables
-            tf.get_variable("att_var_w_v", [self.size, self.size])
-            tf.get_variable("att_var_w_h", [self.size, self.size])
-            tf.get_variable("att_var_w", [self.size])
-            tf.get_variable("task_softmax_w", [self.size, self.num_tasks])
-            tf.get_variable("task_softmax_b", [self.num_tasks])
-
-            # Unravel the network for seq_length steps
-            zero_output = tf.zeros(
-                tf.pack([self.batch_size, cell.output_size]), inputs.dtype)
-
-            time = tf.constant(0, dtype=tf.int64, name="time")
-            attention_var_input = self._attention_var_input
-            attention_var_indices = self._attention_var_indices
-
-            for step in range(self.seq_length):
-                if step > 0:
-                    tf.get_variable_scope().reuse_variables()
-
-                (cell_output, state, attention_var_input, attention_var_indices) = self._rnn_loop(
-                    step=step,
-                    time_tensor=time + step,
-                    sequence_length=self.actual_lengths,
-                    zero_output=zero_output,
-                    state=state,
-                    cell=cell,
-                    state_size=cell.state_size,
-                    inputs=inputs,
-                    var_mask=self.var_mask,
-                    att_var_input=attention_var_input,
-                    att_var_index=attention_var_indices
-                )
-                outputs.append(cell_output)
-
-        output = tf.pack(outputs)
-        output = tf.transpose(output, [1, 0, 2])
-        self._final_attention_var_input = attention_var_input
-        self._final_attention_var_indices = attention_var_indices
-
-        return output, state
-
-
-'''
-for step in range(self.input_seq_length):
-                if step > 0:
-                    tf.get_variable_scope().reuse_variables()
-                (cell_output, state) = cell(inputs[:, step, :], state)
-                outputs.append(cell_output)
-'''
+        var_mask = tf.expand_dims(tf.cast(self.var_mask, tf.float32),2)
+        inputs = tf.concat(2, [inputs, var_mask])
+        return tf.nn.dynamic_rnn(cell, inputs, sequence_length=self.actual_lengths,
+                                 initial_state=self._initial_state)

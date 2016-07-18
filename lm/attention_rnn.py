@@ -1,113 +1,88 @@
 import tensorflow as tf
-from tensorflow.python.ops import rnn_cell
 
 
-def _rnn_step(time, sequence_length, zero_output, state, call_cell, state_size):
-    state = list(rnn_cell._unpacked_state(state))
-    state_shape = [s.get_shape() for s in state]
+class AttentionCell(tf.nn.rnn_cell.RNNCell):
+    def __init__(self, cell, attn_length, size, num_tasks):
+        if not isinstance(cell, tf.nn.rnn_cell.RNNCell):
+            raise TypeError('The parameter cell is not RNNCell.')
+        if attn_length <= 0:
+            raise ValueError('attn_length should be greater than zero, got %s'
+                             % str(attn_length))
 
-    def _copy_some_through(new_output, new_state):
-        copy_cond = (time >= sequence_length)
-        return ([tf.select(copy_cond, zero_output, new_output)]
-                + [tf.select(copy_cond, old_s, new_s)
-                   for (old_s, new_s) in zip(state, new_state)])
+        self._cell = cell
+        self._attn_length = attn_length
+        self._size = size
+        self._num_tasks = num_tasks
 
-    new_output, new_state = call_cell()
-    new_state = (list(rnn_cell._unpacked_state(new_state)))
-    final_output_and_state = _copy_some_through(new_output, new_state)
-    (final_output, final_state) = (
-        final_output_and_state[0], final_output_and_state[1:])
+    @property
+    def state_size(self):
+        size = (self._cell.state_size,
+                self._size * self._attn_length)
+        return size
 
-    final_output.set_shape(zero_output.get_shape())
-    for final_state_i, state_shape_i in zip(final_state, state_shape):
-        final_state_i.set_shape(state_shape_i)
+    @property
+    def output_size(self):
+        return self._cell.output_size
 
-    return final_output, rnn_cell._packed_state(structure=state_size, state=final_state)
+    def __call__(self, inputs, state, scope=None):
+        '''
+        Assuming that inputs is a concatenation of the embedding (batch x size)
+        and the mask (batch x 1)
+        :param inputs: Concatenation of input embedding and boolean mask (batch x (size+1))
+        :param state:
+        :param scope:
+        :return:
+        '''
+        with tf.variable_scope(scope or type(self).__name__):
+            state, attn_states = state
+            lm_input = inputs[:, 0:self._size]
+            mask = tf.squeeze(tf.cast(inputs[:, self._size:self._size+1], tf.bool), [1])
+            attn_input = tf.reshape(attn_states, [-1, self._attn_length, self._size])
 
+            lm_output, new_state = self._cell(lm_input, state)
+            h = state[-1][-1]  # The last layer's recurrent state
+            attn_output = self._attention(h, attn_input)
+            lmda = self._lambda(h)
 
-def _dynamic_rnn_loop(cell, inputs, initial_state, parallel_iterations, sequence_length):
-    state = initial_state
-    input_shape = tf.shape(inputs)
-    (time_steps, batch_size, _) = tf.unpack(input_shape, 3)
+            final_output = self._weighted_output([lm_output, attn_output], lmda)
+            new_attn_states = self._attention_states(attn_input, lm_input, mask)
+            # Change lm_input above for the different attention methods (eg to a slice of lm_output)
 
-    inputs_got_shape = inputs.get_shape().with_rank(3)
-    (const_time_steps, const_batch_size, const_depth) = inputs_got_shape.as_list()
+            new_attn_states = tf.reshape(new_attn_states, [-1, self._attn_length * self._size])
+            return final_output, (new_state, new_attn_states)
 
-    # Prepare dynamic conditional copying of state & output
-    zero_output = tf.zeros(
-        tf.pack([batch_size, cell.output_size]), inputs.dtype)
+    def _weighted_output(self, outputs, weights):
+        packed = tf.pack(outputs)
+        packed = tf.transpose(packed, [1, 2, 0])
+        weights = tf.expand_dims(weights, 2)
+        out = tf.batch_matmul(packed, weights)
+        return tf.squeeze(out, [2])
 
-    time = tf.constant(0, dtype=tf.int32, name="time")
-    state_size = cell.state_size
-    state = rnn_cell._unpacked_state(state)
-    with tf.op_scope([], "dynamic_rnn") as scope:
-        base_name = scope
+    def _lambda(self, state):
+        with tf.variable_scope("Lambda"):
+            w_lambda = tf.get_variable("W_lambda", [self._size, self._num_tasks])
+            b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
+            return tf.nn.softmax(tf.matmul(state, w_lambda) + b_lambda)
 
-    output_ta = tf.TensorArray(
-        dtype=inputs.dtype, size=time_steps,
-        tensor_array_name=base_name + "output")
+    def _attention_states(self, attn_input, lm_input, mask):
+        new_attn_input = tf.concat(1, [
+            tf.slice(attn_input, [0, 1, 0], [-1, -1, -1]),
+            tf.expand_dims(lm_input, 1)
+            ])
+        new_attn_input = tf.select(mask, new_attn_input, attn_input)
+        return new_attn_input
 
-    input_ta = tf.TensorArray(
-        dtype=inputs.dtype, size=time_steps,
-        tensor_array_name=base_name + "input")
+    def _attention(self, state, attn_input):
+        with tf.variable_scope('Attention'):
+            w = tf.expand_dims(tf.get_variable('w', [self._size]), 1)
+            W_input = tf.get_variable("W_input", [self._size, self._size])
+            W_state = tf.get_variable("W_state", [self._size, self._size])
 
-    input_ta = input_ta.unpack(inputs)
-
-    def _time_step(time, output_ta_t, *state):
-        input_t = input_ta.read(time)
-        # Restore some shape information
-        input_t.set_shape([const_batch_size, const_depth])
-
-        # Pack state back up for use by cell
-        state = (rnn_cell._packed_state(structure=state_size, state=state))
-
-        call_cell = lambda: cell(input_t, state)
-
-        (output, new_state) = _rnn_step(
-            time=time,
-            sequence_length=sequence_length,
-            zero_output=zero_output,
-            state=state,
-            call_cell=call_cell,
-            state_size=state_size)
-
-        new_state = (tuple(rnn_cell._unpacked_state(new_state)))
-        output_ta_t = output_ta_t.write(time, output)
-        return (time + 1, output_ta_t) + new_state
-
-    final_loop_vars = tf.while_loop(
-        cond=lambda time, *_: time < time_steps,
-        body=_time_step,
-        loop_vars=(time, output_ta) + tuple(state),
-        parallel_iterations=parallel_iterations,
-        swap_memory=False)
-
-    (output_final_ta, final_state) = (final_loop_vars[1], final_loop_vars[2:])
-
-    final_outputs = output_final_ta.pack()
-    # Restore some shape information
-    final_outputs.set_shape([
-        const_time_steps, const_batch_size, cell.output_size])
-
-    # Unpack final state if not using state tuples.
-    final_state = (rnn_cell._packed_state(structure=cell.state_size, state=final_state))
-
-    return final_outputs, final_state
-
-
-def rnn(cell, inputs, initial_state, actual_lengths):
-    inputs = tf.transpose(inputs, [1, 0, 2])  # (B,T,D) => (T,B,D)
-    parallel_iterations = 32
-    sequence_length = tf.to_int32(actual_lengths)
-    sequence_length = tf.identity(sequence_length, name="sequence_length")
-    with tf.variable_scope("RNN") as varscope:
-        if varscope.caching_device is None:
-            varscope.set_caching_device(lambda op: op.device)
-
-    state = initial_state
-
-    (outputs, final_state) = _dynamic_rnn_loop(
-        cell, inputs, state, parallel_iterations=parallel_iterations, sequence_length=sequence_length)
-
-    outputs = tf.transpose(outputs, [1, 0, 2])  # (T,B,D) => (B,T,D)
-    return outputs, final_state
+            attn_input_shaped = tf.reshape(attn_input, [-1, self._size])
+            m1 = tf.matmul(attn_input_shaped, W_input)
+            m2 = tf.tile(tf.matmul(state, W_state), [self._attn_length, 1])
+            M = tf.tanh(m1 + m2)
+            alpha = tf.nn.softmax(tf.matmul(M, w))
+            alpha = tf.expand_dims(tf.reshape(alpha, [-1, self._attn_length]), 2)
+            attn_vec = tf.reduce_sum(attn_input * alpha, 1)
+            return attn_vec

@@ -4,27 +4,22 @@ import numpy as np
 
 def iterate_batch(evals, model, batcher, session, hook):
     num_evals = len(evals)
-    num_attention_evals = 2
     attention_model = hasattr(model, "var_mask")
 
-    if attention_model:
-        evals.append(model.final_attention_var_input)
-        evals.append(model.final_attention_var_indices)
-
-    for c, m in model.final_state:
+    for c, m in model.final_state[0] if attention_model else model.final_state:
         evals.append(c)
         evals.append(m)
 
+    if attention_model:
+        evals.append(model.final_state[1])
+
     for batch in batcher:
         state = []
-        for c, m in model.initial_state:
+        for c, m in model.initial_state[0] if attention_model else model.initial_state:
             state.append((c.eval(), m.eval()))
-
         if attention_model:
-            attention_var_input = model.attention_var_input_init.eval()
-            attention_var_indices = model.attention_var_indices_init.eval()
+            att_state = model.initial_state[1].eval()
 
-        # counter = 0  # DEBUG
         for seq_batch in batcher.sequence_iterator(batch):
             input_data, targets, var_flags, actual_lengths = seq_batch
 
@@ -35,24 +30,23 @@ def iterate_batch(evals, model, batcher, session, hook):
             }
             if attention_model:
                 feed_dict[model.var_mask] = var_flags
-                feed_dict[model.attention_var_input] = attention_var_input
-                feed_dict[model.attention_var_indices] = attention_var_indices
 
-            for i, (c, m) in enumerate(model.initial_state):
+            for i, (c, m) in enumerate(model.initial_state[0]) if attention_model else enumerate(model.initial_state):
                 feed_dict[c], feed_dict[m] = state[i]
 
-            # print("Step: %d\n%s" % (counter, feed_dict))   # DEBUG
-            results = session.run(evals, feed_dict=feed_dict)
-            state_index = num_evals
             if attention_model:
-                state_index = num_evals+num_attention_evals
-                attention_var_input = results[num_evals]
-                attention_var_indices = results[num_evals + 1]
+                feed_dict[model.initial_state[1]] = att_state
 
-            state_flat = results[state_index:]    # [c1, m1, c2, m2]
+            results = session.run(evals, feed_dict=feed_dict)
+            state_start = num_evals
+            state_end = len(evals) - (1 if attention_model else 0)
+
+            state_flat = results[state_start:state_end]
             state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
+            if attention_model:
+                att_state = results[-1]
+
             hook(results[0:num_evals], actual_lengths)
-            # counter += 1  #  DEBUG
 
 
 class Trainer(object):
@@ -75,12 +69,15 @@ class Trainer(object):
         self.minimization_op = minimization_op
         self.model = model
 
-    def __call__(self, batcher, loss, session, learning_rate, lr_decay):
+    def __call__(self, batcher, loss, session, learning_rate, lr_decay, load_func=None):
         self.loss = loss
         minimization_op = self.minimization_op or self.optimizer.minimize(loss)
 
         init = tf.initialize_all_variables()
         session.run(init)
+
+        if load_func is not None:
+            load_func()
 
         for hook in self.hooks:
             hook(session, 0, 0, self.model.logits, 0, 0)

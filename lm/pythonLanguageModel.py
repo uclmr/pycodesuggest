@@ -18,7 +18,7 @@ from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook
 from hooks import PerplexityHook
 
-from tfrnn.util import save_model
+from tfrnn.util import save_model, load_model
 from model import BasicModel, AttentionModel
 from glob import iglob
 
@@ -52,6 +52,9 @@ flags.DEFINE_boolean("status_iterations", 1000, "Number of iterations before sta
 flags.DEFINE_integer("max_attention", 10, "Maximum size of attention matrix")
 flags.DEFINE_float("learning_rate", 1.0, "Gradient Descent Learning Rate")
 flags.DEFINE_float("lr_decay", 0.9, "Learning rate decay factor")
+flags.DEFINE_string("model_path", None, "Model parameters to load. If train=True, "
+                                        "will continue training from these parameters. If test=True,"
+                                        "will test using these model parameters")
 
 FLAGS = flags.FLAGS
 
@@ -122,12 +125,18 @@ def train(data_path, config):
         ]
         t1 = datetime.datetime.now()
         print("Building models took: %s" % (t1 - t0))
+
+        load_func = None
+        if config.model_path is not None:
+            load_func = lambda: load_model(session, config.model_path)
+            print("Continuing training from model: %s" % config.model_path)
+
         trainer = Trainer(m.optimizer, config.epochs, hooks, m, m.train_op)
-        trainer(train_batcher, m.loss, session, config.learning_rate, config.lr_decay)
+        trainer(train_batcher, m.loss, session, config.learning_rate, config.lr_decay, load_func)
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
-        save_model(saver, session, './out/modeltemp/', m.predict, config)
+        save_model(saver, session, '/Users/avishkar/out/model/', m.predict, config)
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)
