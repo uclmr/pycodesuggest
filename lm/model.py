@@ -161,3 +161,31 @@ class AttentionModel(BasicModel):
         inputs = tf.concat(2, [inputs, var_mask])
         return tf.nn.dynamic_rnn(cell, inputs, sequence_length=self.actual_lengths,
                                  initial_state=self._initial_state)
+
+
+class AttentionOverOutputModel(AttentionModel):
+    """
+    Language model output is double the size, with half the output being considered the language model
+    and half considered the input to the attention mechanism
+    """
+    def __init__(self, is_training, config):
+        super(AttentionOverOutputModel, self).__init__(is_training, config)
+
+    def create_cell(self):
+        if self.is_training and self.config.keep_prob < 1:
+            lstm = tf.nn.rnn_cell.MultiRNNCell([tf.nn.rnn_cell.DropoutWrapper(
+                tf.nn.rnn_cell.BasicLSTMCell(self.size*2, forget_bias=1.0, state_is_tuple=True),
+                output_keep_prob=self.config.keep_prob)] * self.config.num_layers, state_is_tuple=True)
+
+        else:
+            lstm = tf.nn.rnn_cell.MultiRNNCell(
+                [tf.nn.rnn_cell.BasicLSTMCell(self.size*2, forget_bias=1.0, state_is_tuple=True)]
+                * self.config.num_layers, state_is_tuple=True)
+
+        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size, 2)
+        return cell
+
+    def rnn(self, cell, inputs):
+        output, state = super(AttentionOverOutputModel, self).rnn(cell, inputs)
+        output = tf.slice(output, [0, 0, 0], [-1, -1, self.size])
+        return output, state

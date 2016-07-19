@@ -19,7 +19,7 @@ from tfrnn.hooks import SpeedHook, LossHook
 from hooks import PerplexityHook
 
 from tfrnn.util import save_model, load_model
-from model import BasicModel, AttentionModel
+from model import BasicModel, AttentionModel, AttentionOverOutputModel
 from glob import iglob
 
 flags = tf.flags
@@ -42,6 +42,8 @@ flags.DEFINE_boolean("copy_temp", False, "Copy data to local temp directory")
 flags.DEFINE_integer("oov_threshold", 10, "Out of vocabulary threshold")
 flags.DEFINE_integer("epochs", 50, "Number of epochs to run")
 flags.DEFINE_boolean("attention", False, "Use the attention model")
+flags.DEFINE_string("attention_variant", None, "Variation of attention model to use. Possible values are: "
+                                               "input, output")
 flags.DEFINE_float("init_scale", 0.1, "Initialisation scale")
 flags.DEFINE_integer("max_grad_norm", 5, "Maximum norm for gradients")
 flags.DEFINE_integer("num_layers", 1, "Number of LSTM layers")
@@ -103,14 +105,24 @@ def train(data_path, config):
             else QueuedSequenceBatcher(valid_files, config.seq_length, config.batch_size, description="valid")
 
         t0 = datetime.datetime.now()
-        initializer = tf.random_uniform_initializer(-config.init_scale,
-                                                    config.init_scale)
+        initializer = tf.random_uniform_initializer(-config.init_scale, config.init_scale)
+
+        def create_model(is_training):
+            if (config.attention and not config.attention_variant) \
+                    or (config.attention and config.attention_variant not in ["input", "output"]):
+                raise ValueError("Must specify a valid value for attention_variant when attention flag is set")
+
+            if config.attention and config.attention_variant == "input":
+                return AttentionModel(is_training=is_training, config=config)
+            elif config.attention and config.attention_variant == "output":
+                return AttentionOverOutputModel(is_training=is_training, config=config)
+            else:
+                return BasicModel(is_training=is_training, config=config)
+
         with tf.variable_scope("model", reuse=None, initializer=initializer):
-            m = AttentionModel(is_training=True, config=config) if config.attention \
-                else BasicModel(is_training=True, config=config)
+            m = create_model(True)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
-            mvalid = AttentionModel(is_training=False, config=config) if config.attention \
-                else BasicModel(is_training=False, config=config)
+            mvalid = create_model(False)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)

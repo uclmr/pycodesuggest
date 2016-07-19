@@ -11,14 +11,15 @@ def iterate_batch(evals, model, batcher, session, hook):
         evals.append(m)
 
     if attention_model:
-        evals.append(model.final_state[1])
+        for attn_state in model.final_state[1]:
+            evals.append(attn_state)
 
     for batch in batcher:
         state = []
         for c, m in model.initial_state[0] if attention_model else model.initial_state:
             state.append((c.eval(), m.eval()))
         if attention_model:
-            att_state = model.initial_state[1].eval()
+            att_states = [s.eval() for s in list(model.initial_state[1])]
 
         for seq_batch in batcher.sequence_iterator(batch):
             input_data, targets, var_flags, actual_lengths = seq_batch
@@ -29,13 +30,14 @@ def iterate_batch(evals, model, batcher, session, hook):
                 model.actual_lengths: actual_lengths
             }
             if attention_model:
-                feed_dict[model.var_mask] = var_flags
+                feed_dict[model.var_mask] = var_flags  # TODO: Replace this with something more generic
 
             for i, (c, m) in enumerate(model.initial_state[0]) if attention_model else enumerate(model.initial_state):
                 feed_dict[c], feed_dict[m] = state[i]
 
             if attention_model:
-                feed_dict[model.initial_state[1]] = att_state
+                for i in range(len(model.initial_state[1])):
+                    feed_dict[model.initial_state[1][i]] = att_states[i]
 
             results = session.run(evals, feed_dict=feed_dict)
             state_start = num_evals
@@ -44,7 +46,7 @@ def iterate_batch(evals, model, batcher, session, hook):
             state_flat = results[state_start:state_end]
             state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
             if attention_model:
-                att_state = results[-1]
+                att_states = results[state_end:]
 
             hook(results[0:num_evals], actual_lengths)
 

@@ -4,7 +4,7 @@ import tensorflow as tf
 class AttentionCell(tf.nn.rnn_cell.RNNCell):
     def __init__(self, cell, attn_length, size, num_tasks):
         if not isinstance(cell, tf.nn.rnn_cell.RNNCell):
-            raise TypeError('The parameter cell is not RNNCell.')
+            raise TypeError('The parameter cell is not an RNNCell.')
         if attn_length <= 0:
             raise ValueError('attn_length should be greater than zero, got %s'
                              % str(attn_length))
@@ -17,7 +17,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
     @property
     def state_size(self):
         size = (self._cell.state_size,
-                self._size * self._attn_length)
+                (self._size * self._attn_length,))
         return size
 
     @property
@@ -27,29 +27,59 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
     def __call__(self, inputs, state, scope=None):
         '''
         Assuming that inputs is a concatenation of the embedding (batch x size)
-        and the mask (batch x 1)
-        :param inputs: Concatenation of input embedding and boolean mask (batch x (size+1))
+        and the masks (batch x num_masks)
+        :param inputs: Concatenation of input embedding and boolean mask (batch x (size+num_masks))
         :param state:
         :param scope:
         :return:
         '''
         with tf.variable_scope(scope or type(self).__name__):
-            state, attn_states = state
+            attn_states = state[1]
+            if len(attn_states) != self._num_tasks - 1:
+                raise ValueError("Expected %d attention states but got %d" % (self._num_tasks-1, len(attn_states)))
+
+            num_attns = self._num_tasks-1
+            state = state[0]
             lm_input = inputs[:, 0:self._size]
-            mask = tf.squeeze(tf.cast(inputs[:, self._size:self._size+1], tf.bool), [1])
-            attn_input = tf.reshape(attn_states, [-1, self._attn_length, self._size])
+            masks = [tf.squeeze(tf.cast(inputs[:, self._size+i:self._size+i+1], tf.bool), [1])
+                     for i in range(num_attns)]
+
+            attn_inputs = [tf.reshape(attn_state, [-1, self._attn_length, self._size])
+                           for attn_state in attn_states]
 
             lm_output, new_state = self._cell(lm_input, state)
-            h = state[-1][-1]  # The last layer's recurrent state
-            attn_output = self._attention(h, attn_input)
+            h = self._state(state)
+            attn_outputs = [self._attention(h, attn_inputs[i], "Attention" + str(i))
+                            for i in range(num_attns)]
+
             lmda = self._lambda(h)
 
-            final_output = self._weighted_output([lm_output, attn_output], lmda)
-            new_attn_states = self._attention_states(attn_input, lm_input, mask)
+            outputs = [self._lm_output(lm_output)]
+            outputs.extend(attn_outputs)
+
+            final_output = self._weighted_output(outputs, lmda)
+            new_attn_states = [self._attention_states(attn_inputs[i], self._attn_input(lm_input, lm_output), masks[i])
+                               for i in range(num_attns)]
             # Change lm_input above for the different attention methods (eg to a slice of lm_output)
 
-            new_attn_states = tf.reshape(new_attn_states, [-1, self._attn_length * self._size])
-            return final_output, (new_state, new_attn_states)
+            states = [new_state]
+            states.extend([tf.reshape(ns, [-1, self._attn_length * self._size]) for ns in new_attn_states])
+            return final_output,  tuple(states)
+
+    def _state(self, state):
+        return state[-1][-1]  # The last layer's recurrent state
+
+    def _lm_output(self, lm_output):
+        '''
+        Determines what (part) of the Language model output to use when computing the cell output
+        '''
+        return lm_output
+
+    def _attn_input(self, lm_input, lm_output):
+        '''
+        Determines what (part) of the input or language model output to use as the current input for the attention model
+        '''
+        return lm_input
 
     def _weighted_output(self, outputs, weights):
         packed = tf.pack(outputs)
@@ -72,8 +102,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         new_attn_input = tf.select(mask, new_attn_input, attn_input)
         return new_attn_input
 
-    def _attention(self, state, attn_input):
-        with tf.variable_scope('Attention'):
+    def _attention(self, state, attn_input, scope):
+        with tf.variable_scope(scope):
             w = tf.expand_dims(tf.get_variable('w', [self._size]), 1)
             W_input = tf.get_variable("W_input", [self._size, self._size])
             W_state = tf.get_variable("W_state", [self._size, self._size])
@@ -86,3 +116,34 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             alpha = tf.expand_dims(tf.reshape(alpha, [-1, self._attn_length]), 2)
             attn_vec = tf.reduce_sum(attn_input * alpha, 1)
             return attn_vec
+
+
+class AttentionOverOutputCell(AttentionCell):
+
+    def __init__(self, cell, attn_length, size, num_tasks):
+        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_tasks)
+
+    def _state(self, state):
+        projected_state = tf.contrib.layers.linear(state[-1][-1], self._size)
+        return projected_state
+
+    def _lm_output(self, lm_output):
+        '''
+        Determines what (part) of the Language model output to use when computing the cell output
+        '''
+        return lm_output[:, :self._size]
+
+    def _attn_input(self, lm_input, lm_output):
+        '''
+        Determines what (part) of the input or language model output to use as the current input for the attention model
+        '''
+        return lm_output[:, self._size:]
+
+    def _weighted_output(self, outputs, weights):
+        '''
+        Need to ensure that the output is of same size as the hidden state for dynamic rnn
+        so just pad it to the correct size and split the actual output size later on
+        '''
+        output = super(AttentionOverOutputCell, self)._weighted_output(outputs, weights)  # batch x (size*2)
+        output = tf.pad(output, [[0, 0], [0, self._size]])
+        return output
