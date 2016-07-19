@@ -25,8 +25,11 @@ class ASTWalker(astor.TreeWalk):
         self.queue = []
         self.assign = False
         self.randomise = True
-        self.allocated_random = []
+        self.allocated_random = {}
         self.definition_positions = []
+        self.type_max_rands = {
+            "var": 4750, "function": 2900, "Class": 440, "attribute": 2400, "arg": 2400
+        }
 
     def begin_scope(self, scope_name, class_scope=False):
         self.scope = self.scope + (scope_name,)
@@ -49,7 +52,7 @@ class ASTWalker(astor.TreeWalk):
         if new_name is not None:
             return new_name
 
-        identifier = self.get_random() if self.randomise else self.get_counter(typename, scope)
+        identifier = self.get_random(typename) if self.randomise else self.get_counter(typename, scope)
         new_name = typename + str(identifier)
         self.add_name_mapping(scope, typename, name, new_name)
         self.definition_positions.append((typename, position))
@@ -66,12 +69,22 @@ class ASTWalker(astor.TreeWalk):
             self._names[scope][typename] = {}
         self._names[scope][typename][name] = new_name
 
-    def get_random(self):
-        value = random.randrange(10000)
-        while value in self.allocated_random:
-            value = random.randrange(10000)
+    def get_random(self, typename):
+        if typename not in self.allocated_random:
+            self.allocated_random[typename] = []
 
-        self.allocated_random.append(value)
+        max_rand = self.type_max_rands[typename]
+        # Running out of random numbers to allocate, so instead do a linear search of unallocated numbers
+        if len(self.allocated_random[typename]) >= (max_rand // 4)*3:
+            value = 0
+            while value not in self.allocated_random[typename]:
+                value += 1
+        else:
+            value = random.randrange(max_rand)
+            while value in self.allocated_random[typename]:
+                value = random.randrange(max_rand)
+
+        self.allocated_random[typename].append(value)
         return value
 
     def get_counter(self, typename, scope=None):
@@ -141,11 +154,13 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_ExceptHandler(self):
         self.begin_scope("Exception")
-        if hasattr(self.cur_node, "name"):
+        if hasattr(self.cur_node, "name") and self.cur_node.name:
             offset = 11
             if isinstance(self.cur_node.type, ast.Tuple):
                 offset += sum([len(n.id)+2 for n in self.cur_node.type.elts])
-            else:
+            elif isinstance(self.cur_node.type, ast.Attribute):
+                offset += len(self.cur_node.type.id) + len(self.cur_node.type.attr) + 1
+            elif isinstance(self.cur_node.type, ast.Name):
                 offset += len(self.cur_node.type.id)
 
             new_name = self.define_name("var", self.cur_node.name, get_position(self.cur_node, offset))

@@ -8,7 +8,7 @@ import os
 import astwalker
 
 
-def normalise(path):
+def normalise(path, list_file):
 
     split = os.path.split(path)
     base = split[0]
@@ -20,7 +20,7 @@ def normalise(path):
     map_target_path = os.path.join(base, dirname + "_map")
     processed_file_path = os.path.join(path, "processed.txt")
 
-    file_list = os.path.join(path, "valid_files.txt")
+    file_list = os.path.join(path, list_file)
 
     with open(file_list) as f:
         python_files = f.read().splitlines()
@@ -186,16 +186,17 @@ def get_source_tree(filename):
 
 
 def printusage():
-    print('Usage: normalisation.py -p <data path>')
+    print('Usage: normalisation.py -p <data path> -l <list file>')
 
 
 def main(argv):
     path = ''
+    list_file = ''
     try:
-        opts, args = getopt.getopt(argv, "hp:", ["path="])
+        opts, args = getopt.getopt(argv, "hp:l:", ["path=", "list="])
     except getopt.GetoptError:
         printusage()
-        sys.exit(2)
+        raise
 
     for opt, arg in opts:
         if opt == '-h':
@@ -203,12 +204,14 @@ def main(argv):
             sys.exit()
         elif opt in ("-p", "--path"):
             path = arg
+        elif opt in ("-l", "--list"):
+            list_file = arg
 
-    if path == '':
+    if path == '' or list_file == '':
         printusage()
         sys.exit(2)
 
-    normalise(path)
+    normalise(path, list_file)
 
 if __name__ == "__main__":
     main(sys.argv[1:])

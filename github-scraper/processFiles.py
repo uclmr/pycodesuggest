@@ -3,11 +3,14 @@ from glob import iglob
 import hashlib
 import sys
 
+import astwalker
+from normalisation import get_source_tree
+
 train_proportion = 0.5
 valid_proportion = 0.2
 
-#path = "/Volumes/SAMSUNG/pythonRepos"
-path = "/Users/avishkar/pythonRepos"
+path = "/Volumes/SAMSUNG/pythonRepos"
+# path = "/Users/avishkar/pythonRepos"
 subdirectories = [os.path.join(path,o) for o in os.listdir(path) if os.path.isdir(os.path.join(path,o))]
 
 python_files = [(directory, [y for x in os.walk(directory) for y in iglob(os.path.join(x[0], '*.py'))])
@@ -95,9 +98,39 @@ def check_duplicates():
         print('No duplicate files found.')
 
 
+def count_variables():
+    max_count = {}
+    max_file = {}
+    syntax_error_count = 0
+
+    for pair in python_files:
+        for file in pair[1]:
+            try:
+                source, tree = get_source_tree(file)
+                walker = astwalker.ASTWalker()
+                walker.walk(tree)
+                counters = {}
+                for scope in walker.names:
+                    for typename in walker.names[scope]:
+                        counters[typename] = counters.get(typename, 0) + len(walker.names[scope][typename])
+
+                for typename in counters:
+                    if counters[typename] > max_count.get(typename, 0):
+                        max_count[typename] = counters[typename]
+                        max_file[typename] = file
+            except SyntaxError:
+                syntax_error_count += 1
+            except:
+                print("Skipping file %s due to %s" % (file, sys.exc_info()[0]))
+
+    print("%d syntax errors" % syntax_error_count)
+    print(max_count)
+    print(max_file)
+
 if __name__ == "__main__":
-    split_files()
-    #corpus_stats()
+    # split_files()
+    # corpus_stats()
+    count_variables()
 
 
 
