@@ -154,14 +154,21 @@ class ASTWalker(astor.TreeWalk):
 
     def pre_ExceptHandler(self):
         self.begin_scope("Exception")
+
+        def get_len(node):
+            if isinstance(node, ast.Name):
+                return len(node.id)
+            elif isinstance(node, ast.Attribute):
+                return len(node.value.id) + len(node.attr) + 1
+            else:
+                return 0
+
         if hasattr(self.cur_node, "name") and self.cur_node.name:
             offset = 11
             if isinstance(self.cur_node.type, ast.Tuple):
-                offset += sum([len(n.id)+2 for n in self.cur_node.type.elts])
-            elif isinstance(self.cur_node.type, ast.Attribute):
-                offset += len(self.cur_node.type.id) + len(self.cur_node.type.attr) + 1
-            elif isinstance(self.cur_node.type, ast.Name):
-                offset += len(self.cur_node.type.id)
+                offset += sum([get_len(n)+2 for n in self.cur_node.type.elts])
+            else:
+                offset += get_len(self.cur_node)
 
             new_name = self.define_name("var", self.cur_node.name, get_position(self.cur_node, offset))
             self.cur_node.name = new_name

@@ -27,7 +27,7 @@ def normalise(path, list_file):
 
     # For debugging
     # python_files = ["debug/test.py"]
-    # python_files = ["androguard/androguard/androguard/core/api_specific_resources/api_permission_mappings/api_permission_mappings_api14.py"]
+    # python_files = ["web2py/gluon/contrib/memcache/memcache.py"]
 
     processed_files = []
     initial_processed = 0
