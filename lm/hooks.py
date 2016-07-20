@@ -27,6 +27,7 @@ class PerplexityHook(TraceHook):
             def iter_hook(results, actual_lengths):
                 vals["cost"] += results[0]
                 vals["iters"] += sum(actual_lengths)
+                vals["counter"] += 1
 
             evals = [self.cost_op, self.cross_entropy, self.mask]
             iterate_batch(evals, self.model, self.batcher, sess, iter_hook)
@@ -83,3 +84,43 @@ class GeneratorHook(Hook):
                         output.append(output_token)
 
                 print(" ".join(output))
+
+
+class TopKAccuracyHook(TraceHook):
+    def __init__(self, summary_writer, model, batcher, ks, at_every_epoch=1):
+        super(TopKAccuracyHook, self).__init__(summary_writer)
+        self.ks = ks
+        self.mask = tf.sign(tf.abs(model.targets))
+        self.mask = tf.reshape(self.mask, [-1])
+        self.at_every_epoch = at_every_epoch
+        self.batcher = batcher
+        self.model = model
+        shaped_targets = tf.reshape(model.targets, [model.config.batch_size * model.config.seq_length])
+
+        self.top_k_ops = [tf.reduce_sum(tf.cast(tf.nn.in_top_k(model.predict, shaped_targets, k), tf.int64)*self.mask)
+                          for k in ks]
+
+    def __call__(self, sess, epoch, iteration, model, _, __):
+        if iteration == 0 and epoch % self.at_every_epoch == 0:
+            accuracy_vals = {}
+            total = 0.0
+            for k in self.ks:
+                accuracy_vals[k] = 0.0
+
+            def iter_hook(results, actual_lengths):
+                nonlocal total
+                total += sum(actual_lengths)
+                for i, k in enumerate(self.ks):
+                    accuracy_vals[k] += results[i]
+
+            iterate_batch(self.top_k_ops, self.model, self.batcher, sess, iter_hook)
+
+            for k in self.ks:
+                tag = "Top_" + str(k) + "_accuracy"
+                summary_tag = tag + (self.batcher.description or "")
+                self.update_summary(sess, epoch, summary_tag, accuracy_vals[k]/total)
+
+                print("Epoch " + str(epoch) + "\t" + (self.batcher.description or "") +
+                      "\t " + tag + ": " + str(accuracy_vals[k]/total))
+
+            sys.stdout.flush()

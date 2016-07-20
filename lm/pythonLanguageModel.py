@@ -16,7 +16,7 @@ import datetime
 from Trainer import Trainer
 from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook
-from hooks import PerplexityHook
+from hooks import PerplexityHook, TopKAccuracyHook
 
 from tfrnn.util import save_model, load_model
 from model import BasicModel, AttentionModel, AttentionOverOutputModel
@@ -126,12 +126,16 @@ def train(data_path, config):
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
+        train_accuracy = TopKAccuracyHook(summary_writer, m, train_batcher, [1, 5])
+        valid_accuracy = TopKAccuracyHook(summary_writer, mvalid, valid_batcher, [1, 5])
         # test_generator = GeneratorHook(mtest, word_to_id)
 
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
             valid_perplexity,
+            train_accuracy,
+            valid_accuracy
             # SaveModelHook("./out/model/savetemp/", 0, 1),
             # test_generator
         ]

@@ -105,7 +105,7 @@ def get_data(path, listfile, seq_length, word_to_id):
             targets[i, :actual_length_y] = y
             var_flags_data[i, :actual_length_x] = var_flags
 
-            actual_lengths.append(actual_length_x)
+            actual_lengths.append(actual_length_y)
 
         container = Container(input_data, targets, actual_lengths, var_flags_data)
         data.append(container)
