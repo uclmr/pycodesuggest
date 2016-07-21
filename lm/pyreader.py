@@ -65,7 +65,7 @@ def preprocess(tokentype, tokenval):
 
 
 def build_vocab(data, oov_threshold):
-    counter = collections.Counter(list(itertools.chain(*data)))
+    counter = collections.Counter(itertools.chain(*data))
     count_pairs = sorted(counter.items(), key=lambda x: -x[1])
 
     print("%d words pre-filtering" % len(count_pairs))

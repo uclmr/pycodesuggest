@@ -2,53 +2,75 @@ import tensorflow as tf
 import numpy as np
 
 
-def iterate_batch(evals, model, batcher, session, hook):
-    num_evals = len(evals)
-    attention_model = hasattr(model, "var_mask")
-
-    for c, m in model.final_state[0] if attention_model else model.final_state:
+def get_evals(evals, model):
+    for c, m in model.final_state[0] if model.is_attention_model else model.final_state:
         evals.append(c)
         evals.append(m)
 
-    if attention_model:
+    if model.is_attention_model:
         for attn_state in model.final_state[1]:
             evals.append(attn_state)
 
+    return evals
+
+
+def get_initial_state(model):
+    state = []
+    att_states = None
+    for c, m in model.initial_state[0] if model.is_attention_model else model.initial_state:
+        state.append((c.eval(), m.eval()))
+    if model.is_attention_model:
+        att_states = [s.eval() for s in list(model.initial_state[1])]
+    return state, att_states
+
+
+def construct_feed_dict(model, seq_batch, state, att_states):
+    input_data, targets, var_flags, actual_lengths = seq_batch
+
+    feed_dict = {
+        model.input_data: input_data,
+        model.targets: targets,
+        model.actual_lengths: actual_lengths
+    }
+
+    if model.is_attention_model:
+        feed_dict[model.var_mask] = var_flags  # TODO: Replace this with something more generic
+
+    for i, (c, m) in enumerate(model.initial_state[0]) if model.is_attention_model else enumerate(model.initial_state):
+        feed_dict[c], feed_dict[m] = state[i]
+
+    if model.is_attention_model:
+        for i in range(len(model.initial_state[1])):
+            feed_dict[model.initial_state[1][i]] = att_states[i]
+
+    return feed_dict
+
+
+def extract_results(results, evals, num_evals, attention_model):
+    state_start = num_evals
+    state_end = len(evals) - (1 if attention_model else 0)
+
+    state_flat = results[state_start:state_end]
+    state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
+    att_states = results[state_end:] if attention_model else None
+
+    return results[0:num_evals], state, att_states
+
+
+def iterate_batch(evals, model, batcher, session, hook):
+    num_evals = len(evals)
+    evals = get_evals(evals, model)
+
     for batch in batcher:
-        state = []
-        for c, m in model.initial_state[0] if attention_model else model.initial_state:
-            state.append((c.eval(), m.eval()))
-        if attention_model:
-            att_states = [s.eval() for s in list(model.initial_state[1])]
+        state, att_states = get_initial_state(model)
 
         for seq_batch in batcher.sequence_iterator(batch):
-            input_data, targets, var_flags, actual_lengths = seq_batch
-
-            feed_dict = {
-                model.input_data: input_data,
-                model.targets: targets,
-                model.actual_lengths: actual_lengths
-            }
-            if attention_model:
-                feed_dict[model.var_mask] = var_flags  # TODO: Replace this with something more generic
-
-            for i, (c, m) in enumerate(model.initial_state[0]) if attention_model else enumerate(model.initial_state):
-                feed_dict[c], feed_dict[m] = state[i]
-
-            if attention_model:
-                for i in range(len(model.initial_state[1])):
-                    feed_dict[model.initial_state[1][i]] = att_states[i]
+            feed_dict = construct_feed_dict(model, seq_batch, state, att_states)
 
             results = session.run(evals, feed_dict=feed_dict)
-            state_start = num_evals
-            state_end = len(evals) - (1 if attention_model else 0)
+            results, state, att_states = extract_results(results, evals, num_evals, model.is_attention_model)
 
-            state_flat = results[state_start:state_end]
-            state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
-            if attention_model:
-                att_states = results[state_end:]
-
-            hook(results[0:num_evals], actual_lengths)
+            hook(results, feed_dict[model.actual_lengths])
 
 
 class Trainer(object):

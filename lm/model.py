@@ -116,6 +116,10 @@ class ModelBase(object):
     def actual_lengths(self):
         return self._actual_lengths
 
+    @property
+    def is_attention_model(self):
+        raise NotImplementedError
+
 
 class BasicModel(ModelBase):
     def __init__(self, is_training, config):
@@ -137,6 +141,10 @@ class BasicModel(ModelBase):
     def rnn(self, cell, inputs):
         return tf.nn.dynamic_rnn(cell, inputs, sequence_length=self.actual_lengths,
                                  initial_state=self._initial_state)
+
+    @property
+    def is_attention_model(self):
+        return False
 
 
 class AttentionModel(BasicModel):
@@ -161,6 +169,10 @@ class AttentionModel(BasicModel):
         inputs = tf.concat(2, [inputs, var_mask])
         return tf.nn.dynamic_rnn(cell, inputs, sequence_length=self.actual_lengths,
                                  initial_state=self._initial_state)
+
+    @property
+    def is_attention_model(self):
+        return True
 
 
 class AttentionOverOutputModel(AttentionModel):

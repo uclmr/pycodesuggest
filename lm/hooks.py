@@ -1,5 +1,5 @@
 from tfrnn.hooks import TraceHook, Hook
-from Trainer import iterate_batch
+from Trainer import iterate_batch, get_evals, get_initial_state, construct_feed_dict, extract_results
 import tensorflow as tf
 import numpy as np
 import sys
@@ -27,7 +27,6 @@ class PerplexityHook(TraceHook):
             def iter_hook(results, actual_lengths):
                 vals["cost"] += results[0]
                 vals["iters"] += sum(actual_lengths)
-                vals["counter"] += 1
 
             evals = [self.cost_op, self.cross_entropy, self.mask]
             iterate_batch(evals, self.model, self.batcher, sess, iter_hook)
@@ -44,6 +43,9 @@ class PerplexityHook(TraceHook):
 # Pass the qualitative test set in to prime the samples
 class GeneratorHook(Hook):
     def __init__(self, model, map, at_every_epoch=1, sample_length=20):
+        if model.seq_length != 1 or model.batch_size != 1:
+            raise ValueError("Generator Hook only works with a model with a batch size and sequence length of 1")
+
         self.model = model
         self.at_every_epoch = at_every_epoch
         self.prediction_op = tf.argmax(model.predict, 1)
@@ -55,30 +57,21 @@ class GeneratorHook(Hook):
     def __call__(self, sess, epoch, iteration, model, loss, _):
         if iteration == 0 and epoch % self.at_every_epoch == 0:
             print("Generating %d samples from model" % len(self.test_cases))
+            evals = get_evals([self.prediction_op], self.model)
             for testcase in self.test_cases:
                 output = list(testcase)
-                state = []
-                for c, m in self.model.initial_state:
-                    state.append((c.eval(), m.eval()))
-
-                evals = [self.prediction_op]
-                for c, m in self.model.final_state:
-                    evals.append(c)
-                    evals.append(m)
+                state, att_states = get_initial_state(self.model)
 
                 for i in range(len(testcase) + self.sample_length):
-                    feed_dict = {
-                        self.model.input_data: np.array([[self.map[output[i]]]]),
-                        self.model.actual_lengths: np.array([1])
-                    }
-                    for j, (c, m) in enumerate(self.model.initial_state):
-                        feed_dict[c], feed_dict[m] = state[j]
+                    # TODO: Need to determine whether a generated token is a variable?
+                    # Run it through the parser?
+                    data = (np.array([[self.map[output[i]]]]), np.array([[1]]), np.array([[False]]), np.array([1]))
+                    feed_dict = construct_feed_dict(self.model, data, state, att_states)
 
                     results = sess.run(evals, feed_dict)
+                    results, state, att_states = extract_results(results, evals, 1, self.model.is_attention_model)
 
                     output_token = self.inverse_map[results[0][0]]
-                    state_flat = results[1:]    # [c1, m1, c2, m2]
-                    state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
 
                     if i >= len(testcase)-1:
                         output.append(output_token)

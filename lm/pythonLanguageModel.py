@@ -20,7 +20,7 @@ from hooks import PerplexityHook, TopKAccuracyHook
 
 from tfrnn.util import save_model, load_model
 from model import BasicModel, AttentionModel, AttentionOverOutputModel
-from glob import iglob
+from utils import get_file_list, copy_temp_files, create_model
 
 flags = tf.flags
 
@@ -74,22 +74,8 @@ def train(data_path, config):
         train_pattern = 'prebatched_train_data.part*' if config.use_prebatched else 'all_train_data.dat.part*'
         valid_pattern = 'prebatched_valid_data.part*' if config.use_prebatched else 'all_valid_data.dat.part*'
 
-        def get_file_list(pattern, description):
-            files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], pattern))]
-
-            if len(files) == 0:
-                print("No partitions found for %s data, can't run training...")
-                sys.exit()
-
-            print("Found %d%s partitions for %s data"
-                  % (len(files), " prebatched" if config.use_prebatched else "", description))
-            if config.num_partitions:
-                print("But only using %d due to num_partitions parameter" % config.num_partitions)
-            files = files[:config.num_partitions]
-            return files
-
-        train_files = get_file_list(train_pattern, "train")
-        valid_files = get_file_list(valid_pattern, "valid")
+        train_files = get_file_list(config, data_path, train_pattern, "train")
+        valid_files = get_file_list(config, data_path, valid_pattern, "valid")
 
         if config.copy_temp:
             temp_dir = tempfile.mkdtemp()
@@ -107,37 +93,18 @@ def train(data_path, config):
         t0 = datetime.datetime.now()
         initializer = tf.random_uniform_initializer(-config.init_scale, config.init_scale)
 
-        def create_model(is_training):
-            if (config.attention and not config.attention_variant) \
-                    or (config.attention and config.attention_variant not in ["input", "output"]):
-                raise ValueError("Must specify a valid value for attention_variant when attention flag is set")
-
-            if config.attention and config.attention_variant == "input":
-                return AttentionModel(is_training=is_training, config=config)
-            elif config.attention and config.attention_variant == "output":
-                return AttentionOverOutputModel(is_training=is_training, config=config)
-            else:
-                return BasicModel(is_training=is_training, config=config)
-
         with tf.variable_scope("model", reuse=None, initializer=initializer):
-            m = create_model(True)
+            m = create_model(config, True)
         with tf.variable_scope("model", reuse=True, initializer=initializer):
-            mvalid = create_model(False)
+            mvalid = create_model(config, False)
 
         summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
-        train_accuracy = TopKAccuracyHook(summary_writer, m, train_batcher, [1, 5])
-        valid_accuracy = TopKAccuracyHook(summary_writer, mvalid, valid_batcher, [1, 5])
-        # test_generator = GeneratorHook(mtest, word_to_id)
 
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
-            valid_perplexity,
-            train_accuracy,
-            valid_accuracy
-            # SaveModelHook("./out/model/savetemp/", 0, 1),
-            # test_generator
+            valid_perplexity
         ]
         t1 = datetime.datetime.now()
         print("Building models took: %s" % (t1 - t0))
@@ -152,72 +119,14 @@ def train(data_path, config):
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
-        save_model(saver, session, '/Users/avishkar/out/model/', m.predict, config)
+        save_model(saver, session, '/Users/avishkar/out/model/', m.predict, config.__dict__)
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)
 
 
-def copy_temp_files(files, temp_dir):
-    temp_files = []
-    for file in files:
-        target_file = os.path.split(file)[1]
-        target_file = os.path.join(temp_dir, target_file)
-        shutil.copy2(file, target_file)
-        temp_files.append(target_file)
-    return temp_files
-
-
 def test2(data_path, config):
     evaluation.eval(data_path, config)
-
-'''
-def test(data_path, config):
-    model_path = './out/model/latest/'
-
-    config.batch_size = 100
-    config.input_seq_length = 10
-    config.output_seq_length = 10
-
-    with open(os.path.join(model_path, "mapping.map"), "rb") as dict_file:
-        word_to_id = pickle.load(dict_file)
-
-    test_list_file = os.path.join(data_path, "test_files.txt")
-    test_raw = pyreader.read_data(data_path, test_list_file)
-    data = pyreader.get_data(test_raw, config.input_seq_length, word_to_id)
-
-    inv_map = {v: k for k, v in word_to_id.items()}
-
-    config.vocab_size = len(word_to_id)
-    batcher = SimpleBatcher(data, config.batch_size, description="test")
-
-    with tf.Graph().as_default(), tf.Session() as session:
-        with tf.variable_scope("model"):
-            model = BasicModel(is_training=False, config=config)
-
-        state = session.run(model.initial_state)
-
-        load_model(session, model_path)
-
-        # Perplexity will only work when input_seq_length = output_seq_length
-        summary_writer = tf.train.SummaryWriter("./out/save", graph_def=session.graph_def)
-        perplexity = PerplexityHook(summary_writer, batcher, [model.input_data], config.batch_size, config.vocab_size,
-                                    config.output_seq_length, model.logits, model.initial_state, model.final_state)
-
-        # perplexity(session, 1, 0, model, None)
-
-        tokens_to_predict = 10
-        k = 5
-
-        calc_k_accuracy(batcher, model, config, session, k)
-
-        # beamsearch = BeamSearch(model, config.beam_width, tokens_to_predict)
-        # paths = beamsearch.beam_search_k(session, word_to_id['class'], state, k)
-
-        # for path in paths:
-        #    tokens = [inv_map[token_id] for token_id in path]
-        #    print(" ".join(tokens))
-'''
 
 
 def preprocess(data_path, config):
