@@ -12,7 +12,7 @@ def get_file_list(config, data_path, pattern, description):
     files = [y for x in os.walk(data_path) for y in iglob(os.path.join(x[0], pattern))]
 
     if len(files) == 0:
-        print("No partitions found for %s data, can't run training...")
+        print("No partitions found for %s data, exiting..." % description)
         sys.exit()
 
     print("Found %d%s partitions for %s data"

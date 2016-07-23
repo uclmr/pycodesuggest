@@ -2,7 +2,7 @@ import tensorflow as tf
 
 
 class AttentionCell(tf.nn.rnn_cell.RNNCell):
-    def __init__(self, cell, attn_length, size, num_tasks):
+    def __init__(self, cell, attn_length, size, num_tasks, use_att_in_lambda=False):
         if not isinstance(cell, tf.nn.rnn_cell.RNNCell):
             raise TypeError('The parameter cell is not an RNNCell.')
         if attn_length <= 0:
@@ -13,11 +13,19 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         self._attn_length = attn_length
         self._size = size
         self._num_tasks = num_tasks
+        self._num_attns = num_tasks - 1
+        self.use_att_in_lambda = use_att_in_lambda
 
     @property
     def state_size(self):
+        attn_sizes = [self._size * self._attn_length] * self._num_attns
+        alpha_sizes = [self._attn_length] * self._num_attns
+
         size = (self._cell.state_size,
-                (self._size * self._attn_length,))
+                tuple(attn_sizes),
+                tuple(alpha_sizes),
+                self._num_tasks)
+
         return size
 
     @property
@@ -36,35 +44,38 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         with tf.variable_scope(scope or type(self).__name__):
             attn_states = state[1]
             if len(attn_states) != self._num_tasks - 1:
-                raise ValueError("Expected %d attention states but got %d" % (self._num_tasks-1, len(attn_states)))
+                raise ValueError("Expected %d attention states but got %d" % (self._num_tasks - 1, len(attn_states)))
 
-            num_attns = self._num_tasks-1
             state = state[0]
             lm_input = inputs[:, 0:self._size]
-            masks = [tf.squeeze(tf.cast(inputs[:, self._size+i:self._size+i+1], tf.bool), [1])
-                     for i in range(num_attns)]
+            masks = [tf.squeeze(tf.cast(inputs[:, self._size + i:self._size + i + 1], tf.bool), [1])
+                     for i in range(self._num_attns)]
 
             attn_inputs = [tf.reshape(attn_state, [-1, self._attn_length, self._size])
                            for attn_state in attn_states]
 
             lm_output, new_state = self._cell(lm_input, state)
             h = self._state(state)
-            attn_outputs = [self._attention(h, attn_inputs[i], "Attention" + str(i))
-                            for i in range(num_attns)]
+            attn_outputs_alphas = [self._attention(h, attn_inputs[i], "Attention" + str(i))
+                                   for i in range(self._num_attns)]
+            attn_outputs = [output for output, _ in attn_outputs_alphas]
+            attn_alphas = [alpha for _, alpha in attn_outputs_alphas]
 
-            lmda = self._lambda(h)
+            lmda = self._lambda(h, attn_outputs)
 
             outputs = [self._lm_output(lm_output)]
             outputs.extend(attn_outputs)
 
             final_output = self._weighted_output(outputs, lmda)
             new_attn_states = [self._attention_states(attn_inputs[i], self._attn_input(lm_input, lm_output), masks[i])
-                               for i in range(num_attns)]
+                               for i in range(self._num_attns)]
             # Change lm_input above for the different attention methods (eg to a slice of lm_output)
 
             states = [new_state]
             states.extend([tf.reshape(ns, [-1, self._attn_length * self._size]) for ns in new_attn_states])
-            return final_output,  tuple(states)
+            states.extend(attn_alphas)
+            states.append(lmda)
+            return final_output, tuple(states)
 
     def _state(self, state):
         return state[-1][-1]  # The last layer's recurrent state
@@ -88,7 +99,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         out = tf.batch_matmul(packed, weights)
         return tf.squeeze(out, [2])
 
-    def _lambda(self, state):
+    def _lambda(self, state, att_ouputs):
         with tf.variable_scope("Lambda"):
             w_lambda = tf.get_variable("W_lambda", [self._size, self._num_tasks])
             b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
@@ -98,7 +109,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         new_attn_input = tf.concat(1, [
             tf.slice(attn_input, [0, 1, 0], [-1, -1, -1]),
             tf.expand_dims(lm_input, 1)
-            ])
+        ])
         new_attn_input = tf.select(mask, new_attn_input, attn_input)
         return new_attn_input
 
@@ -112,14 +123,15 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             m1 = tf.matmul(attn_input_shaped, W_input)
             m2 = tf.tile(tf.matmul(state, W_state), [self._attn_length, 1])
             M = tf.tanh(m1 + m2)
-            alpha = tf.nn.softmax(tf.matmul(M, w))
-            alpha = tf.expand_dims(tf.reshape(alpha, [-1, self._attn_length]), 2)
-            attn_vec = tf.reduce_sum(attn_input * alpha, 1)
-            return attn_vec
+            alpha = tf.reshape(tf.matmul(M, w), [-1, self._attn_length])
+            alpha = tf.nn.softmax(alpha)
+            alpha_shaped = tf.expand_dims(alpha, 2)
+
+            attn_vec = tf.reduce_sum(attn_input * alpha_shaped, 1)
+            return attn_vec, alpha
 
 
 class AttentionOverOutputCell(AttentionCell):
-
     def __init__(self, cell, attn_length, size, num_tasks):
         super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_tasks)
 

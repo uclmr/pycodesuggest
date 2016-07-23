@@ -1,12 +1,15 @@
 import pickle
 import os
 import shutil
-import copy
 
 import tensorflow as tf
 import tempfile
+import numpy as np
 
+import pyreader
+from Trainer import get_initial_state, construct_feed_dict, extract_results, get_evals
 from hooks import GeneratorHook, PerplexityHook, TopKAccuracyHook
+from pyreader import oov_id
 from tfrnn.batcher import PreBatched, QueuedSequenceBatcher
 from tfrnn.util import load_model
 from utils import get_file_list, copy_temp_files, create_model, copy_flags, FlagWrapper
@@ -62,13 +65,54 @@ def run_tests(config, model_config, data_path, word_to_id):
         perplexity(session, 1, 0, model.logits, 0, 0)
         accuracy = TopKAccuracyHook(None, model, batcher, [1, 5])
         accuracy(session, 1, 0, model.logits, 0, 0)
+        if model.is_attention_model:
+            vis = AttentionVisualiser(generator_model, word_to_id, data_path)
+            vis(session)
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)
 
 
+class AttentionVisualiser:
+    def __init__(self, model, map, data_path):
+        if model.seq_length != 1 or model.batch_size != 1:
+            raise ValueError("Attention Visualiser only works with a model with a batch size and sequence length of 1")
 
+        self.model = model
+        self.map = map
+        self.inverse_map = {v: k for k, v in map.items()}
+        self.data_path = data_path
 
+        self.test_cases = [
+            ["class", "MyClass", ":", "\n", "    ", "def", "__init__", "(",
+             "self", ",", "model", ")", ":", "\n", "        ", "self", "."]
+        ]
+        self.var_masks = [
+            [0, 0, 0, 0, 0, 0, 1, 0,
+             0, 0, 1, 0, 0, 0, 0, 0, 0]
+        ]
+        self.test_cases = [[self.map.get(t, oov_id) for t in testcase] for testcase in self.test_cases]
+        self.test_files = ['debug/PyRepo.py']
 
+    def __call__(self, session):
+        test_file_containers = []
+        if self.test_files:
+            test_file_containers = pyreader.get_data(self.data_path, self.test_files, 1, self.map)
 
+        data = list(zip(self.test_cases, self.var_masks)) + \
+            list(zip([c.inputs[0] for c in test_file_containers], [c.var_flags[0] for c in test_file_containers]))
 
+        for testcase, var_mask in data:
+            if len(testcase) != len(var_mask):
+                raise ValueError("Length of testcase does not match corresponding variable mask: %s" % testcase)
+
+            evals = get_evals([self.model.predict], self.model)
+            state, att_states = get_initial_state(self.model)
+
+            for token, var_mask in zip(testcase, var_mask):
+                data = (np.array([[token]]), np.array([[1]]), np.array([[var_mask]]), np.array([1]))
+                feed_dict = construct_feed_dict(self.model, data, state, att_states)
+                results = session.run(evals, feed_dict=feed_dict)
+                _, state, att_states, att_vec, lambda_vec = extract_results(results, evals, 1, self.model)
+                print("Token: %s\nAttention weights: %s\nLambda: %s" %
+                      (self.inverse_map[token], att_vec, lambda_vec))

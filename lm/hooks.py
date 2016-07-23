@@ -69,7 +69,7 @@ class GeneratorHook(Hook):
                     feed_dict = construct_feed_dict(self.model, data, state, att_states)
 
                     results = sess.run(evals, feed_dict)
-                    results, state, att_states = extract_results(results, evals, 1, self.model.is_attention_model)
+                    results, state, att_states, _, _ = extract_results(results, evals, 1, self.model)
 
                     output_token = self.inverse_map[results[0][0]]
 

@@ -16,10 +16,9 @@ import datetime
 from Trainer import Trainer
 from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook
-from hooks import PerplexityHook, TopKAccuracyHook
+from hooks import PerplexityHook
 
 from tfrnn.util import save_model, load_model
-from model import BasicModel, AttentionModel, AttentionOverOutputModel
 from utils import get_file_list, copy_temp_files, create_model
 
 flags = tf.flags
@@ -155,7 +154,6 @@ def preprocess(data_path, config):
                 f.write("%s : %s\n" % pair)
         counter += 1
     '''
-
 
 
 def write_partitions(partitions, filename_base):

@@ -5,7 +5,6 @@ from io import StringIO
 
 import numpy as np
 import sys
-import random
 import itertools
 import math
 
@@ -28,8 +27,11 @@ class Container:
 
 # Reads and tokensises all python files in the given path
 def read_data(path, listfile, word_to_id=None):
-    with open(listfile) as f:
-        python_files = [os.path.join(path, x) for x in f.read().splitlines()]
+    if isinstance(listfile, list):
+        python_files = [os.path.join(path, f) for f in listfile]
+    else:
+        with open(listfile) as f:
+            python_files = [os.path.join(path, x) for x in f.read().splitlines()]
 
     mapping = (lambda x: x) if word_to_id is None else (lambda x: word_to_id.get(x, oov_id))
 

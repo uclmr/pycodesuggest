@@ -8,8 +8,8 @@ def get_evals(evals, model):
         evals.append(m)
 
     if model.is_attention_model:
-        for attn_state in model.final_state[1]:
-            evals.append(attn_state)
+        evals.extend(model.final_state[1] + model.final_state[2])
+        evals.append(model.final_state[3])
 
     return evals
 
@@ -46,15 +46,19 @@ def construct_feed_dict(model, seq_batch, state, att_states):
     return feed_dict
 
 
-def extract_results(results, evals, num_evals, attention_model):
+def extract_results(results, evals, num_evals, model):
     state_start = num_evals
-    state_end = len(evals) - (1 if attention_model else 0)
+    state_end = state_start + len(model.final_state[0])*2 if model.is_attention_model else len(evals)
 
     state_flat = results[state_start:state_end]
     state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
-    att_states = results[state_end:] if attention_model else None
 
-    return results[0:num_evals], state, att_states
+    num_att_states = len(model.final_state[1])
+    att_states = results[state_end:state_end + num_att_states] if model.is_attention_model else None
+    alpha_states = results[state_end+num_att_states:state_end+num_att_states*2] if model.is_attention_model else None
+    lambda_state = results[-1] if model.is_attention_model else None
+
+    return results[0:num_evals], state, att_states, alpha_states, lambda_state
 
 
 def iterate_batch(evals, model, batcher, session, hook):
@@ -68,7 +72,7 @@ def iterate_batch(evals, model, batcher, session, hook):
             feed_dict = construct_feed_dict(model, seq_batch, state, att_states)
 
             results = session.run(evals, feed_dict=feed_dict)
-            results, state, att_states = extract_results(results, evals, num_evals, model.is_attention_model)
+            results, state, att_states, _, _ = extract_results(results, evals, num_evals, model)
 
             hook(results, feed_dict[model.actual_lengths])
 
@@ -124,7 +128,11 @@ class Trainer(object):
             self.model.assign_lr(session, lr)
 
             evals = [minimization_op, loss]
-            iterate_batch(evals, self.model, batcher, session, iter_hook)
+            try:
+                iterate_batch(evals, self.model, batcher, session, iter_hook)
+            except KeyboardInterrupt:
+                print("Keyboard interrupt detected, exiting training loop")
+                break
 
             print("Training perplexity %f" % np.exp((epoch_tracker.total_loss/epoch_tracker.processed)))
 
