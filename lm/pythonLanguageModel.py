@@ -15,7 +15,7 @@ import datetime
 
 from Trainer import Trainer
 from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
-from tfrnn.hooks import SpeedHook, LossHook
+from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
 from hooks import PerplexityHook
 
 from tfrnn.util import save_model, load_model
@@ -103,7 +103,8 @@ def train(data_path, config):
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
-            valid_perplexity
+            valid_perplexity,
+            SaveModelHook('./out/checkpoint', 1, 5)
         ]
         t1 = datetime.datetime.now()
         print("Building models took: %s" % (t1 - t0))
@@ -118,7 +119,7 @@ def train(data_path, config):
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
-        save_model(saver, session, '/Users/avishkar/out/model/', m.predict, config.__dict__)
+        save_model(saver, session, './out/model/', m.predict, config.__dict__)
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)

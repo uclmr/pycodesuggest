@@ -53,7 +53,7 @@ def extract_results(results, evals, num_evals, model):
     state_flat = results[state_start:state_end]
     state = [state_flat[i:i+2] for i in range(0, len(state_flat), 2)]
 
-    num_att_states = len(model.final_state[1])
+    num_att_states = len(model.final_state[1]) if model.is_attention_model else 0
     att_states = results[state_end:state_end + num_att_states] if model.is_attention_model else None
     alpha_states = results[state_end+num_att_states:state_end+num_att_states*2] if model.is_attention_model else None
     lambda_state = results[-1] if model.is_attention_model else None
