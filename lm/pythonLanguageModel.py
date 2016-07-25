@@ -56,6 +56,8 @@ flags.DEFINE_float("lr_decay", 0.9, "Learning rate decay factor")
 flags.DEFINE_string("model_path", None, "Model parameters to load. If train=True, "
                                         "will continue training from these parameters. If test=True,"
                                         "will test using these model parameters")
+flags.DEFINE_bool("att_in_lambda", False, "Use attention vectors in calculation of lambda")
+
 
 FLAGS = flags.FLAGS
 

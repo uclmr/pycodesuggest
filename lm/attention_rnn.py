@@ -2,7 +2,7 @@ import tensorflow as tf
 
 
 class AttentionCell(tf.nn.rnn_cell.RNNCell):
-    def __init__(self, cell, attn_length, size, num_tasks, use_att_in_lambda=False):
+    def __init__(self, cell, attn_length, size, num_tasks, use_att_in_lambda):
         if not isinstance(cell, tf.nn.rnn_cell.RNNCell):
             raise TypeError('The parameter cell is not an RNNCell.')
         if attn_length <= 0:
@@ -101,8 +101,10 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
 
     def _lambda(self, state, att_ouputs):
         with tf.variable_scope("Lambda"):
-            w_lambda = tf.get_variable("W_lambda", [self._size, self._num_tasks])
+            size = self._size * (len(att_ouputs)+1) if self.use_att_in_lambda else self._size
+            w_lambda = tf.get_variable("W_lambda", [size, self._num_tasks])
             b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
+            state = tf.concat(1, [state]+att_ouputs) if self.use_att_in_lambda else state
             return tf.nn.softmax(tf.matmul(state, w_lambda) + b_lambda)
 
     def _attention_states(self, attn_input, lm_input, mask):
@@ -132,8 +134,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
 
 
 class AttentionOverOutputCell(AttentionCell):
-    def __init__(self, cell, attn_length, size, num_tasks):
-        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_tasks)
+    def __init__(self, cell, attn_length, size, num_tasks, att_in_lambda):
+        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_tasks, att_in_lambda)
 
     def _state(self, state):
         projected_state = tf.contrib.layers.linear(state[-1][-1], self._size)

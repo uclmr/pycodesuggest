@@ -125,15 +125,17 @@ class BasicModel(ModelBase):
     def __init__(self, is_training, config):
         super(BasicModel, self).__init__(is_training, config)
 
-    def create_cell(self):
+    def create_cell(self, size=None):
+        size = size or self.config.hidden_size
+
         if self.is_training and self.config.keep_prob < 1:
             lstm = tf.nn.rnn_cell.MultiRNNCell([tf.nn.rnn_cell.DropoutWrapper(
-                tf.nn.rnn_cell.BasicLSTMCell(self.config.hidden_size, forget_bias=1.0, state_is_tuple=True),
+                tf.nn.rnn_cell.BasicLSTMCell(size, forget_bias=1.0, state_is_tuple=True),
                 output_keep_prob=self.config.keep_prob)] * self.config.num_layers, state_is_tuple=True)
 
         else:
             lstm = tf.nn.rnn_cell.MultiRNNCell(
-                [tf.nn.rnn_cell.BasicLSTMCell(self.config.hidden_size, forget_bias=1.0, state_is_tuple=True)]
+                [tf.nn.rnn_cell.BasicLSTMCell(size, forget_bias=1.0, state_is_tuple=True)]
                 * self.config.num_layers, state_is_tuple=True)
 
         return lstm
@@ -152,6 +154,7 @@ class AttentionModel(BasicModel):
         self._is_var = tf.placeholder(tf.bool, [config.batch_size, config.seq_length], name="is_var")
         self._max_attention = config.max_attention
         self._num_tasks = 2
+        self._att_in_lambda = config.att_in_lambda
 
         super(AttentionModel, self).__init__(is_training, config)
 
@@ -159,13 +162,13 @@ class AttentionModel(BasicModel):
     def var_mask(self):
         return self._is_var
 
-    def create_cell(self):
+    def create_cell(self, size=None):
         cell = super(AttentionModel, self).create_cell()
-        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, 2)
+        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, 2, self._att_in_lambda)
         return cell
 
     def rnn(self, cell, inputs):
-        var_mask = tf.expand_dims(tf.cast(self.var_mask, tf.float32),2)
+        var_mask = tf.expand_dims(tf.cast(self.var_mask, tf.float32), 2)
         inputs = tf.concat(2, [inputs, var_mask])
         return tf.nn.dynamic_rnn(cell, inputs, sequence_length=self.actual_lengths,
                                  initial_state=self._initial_state)
@@ -183,18 +186,9 @@ class AttentionOverOutputModel(AttentionModel):
     def __init__(self, is_training, config):
         super(AttentionOverOutputModel, self).__init__(is_training, config)
 
-    def create_cell(self):
-        if self.is_training and self.config.keep_prob < 1:
-            lstm = tf.nn.rnn_cell.MultiRNNCell([tf.nn.rnn_cell.DropoutWrapper(
-                tf.nn.rnn_cell.BasicLSTMCell(self.size*2, forget_bias=1.0, state_is_tuple=True),
-                output_keep_prob=self.config.keep_prob)] * self.config.num_layers, state_is_tuple=True)
-
-        else:
-            lstm = tf.nn.rnn_cell.MultiRNNCell(
-                [tf.nn.rnn_cell.BasicLSTMCell(self.size*2, forget_bias=1.0, state_is_tuple=True)]
-                * self.config.num_layers, state_is_tuple=True)
-
-        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size, 2)
+    def create_cell(self, size=None):
+        lstm = BasicModel.create_cell(self, size=self.size * 2)
+        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size, 2, self._att_in_lambda)
         return cell
 
     def rnn(self, cell, inputs):
