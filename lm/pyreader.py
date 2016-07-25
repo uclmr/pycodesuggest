@@ -40,16 +40,16 @@ def read_data(path, listfile, word_to_id=None):
     for filename in python_files:
         try:
             source, tree = get_source_tree(filename)
-            tokens = list(tokenize.generate_tokens(StringIO(source).readline))
+            tokens = tokenize.generate_tokens(StringIO(source).readline)
 
             walker = astwalker.ASTWalker()
             walker.walk(tree)
-            data.append([(mapping(preprocess(tokenType, tokenVal)), start) for tokenType, tokenVal, start, _, _
+            data.append(((mapping(preprocess(tokenType, tokenVal)), start) for tokenType, tokenVal, start, _, _
                          in tokens
                          if tokenType != tokenize.COMMENT and
                          not tokenVal.startswith("'''") and
                          not tokenVal.startswith('"""') and
-                         tokenVal != ""])
+                         tokenVal != ""))
 
             definition_positions.append(walker.definition_positions)
 
@@ -70,10 +70,10 @@ def build_vocab(data, oov_threshold):
     counter = collections.Counter(itertools.chain(*data))
     count_pairs = sorted(counter.items(), key=lambda x: -x[1])
 
-    print("%d words pre-filtering" % len(count_pairs))
+    # print("%d words pre-filtering" % len(count_pairs))
     # remove words that occur less than the threshold
-    count_pairs = [p for p in count_pairs if p[1] > oov_threshold]
-    print("%d words post-filtering" % len(count_pairs))
+    count_pairs = (p for p in count_pairs if p[1] > oov_threshold)
+    # print("%d words post-filtering" % len(count_pairs))
 
     words, _ = list(zip(*count_pairs))
     word_to_id = dict(zip(words, range(2, len(words) + 2)))
@@ -87,7 +87,7 @@ def get_data(path, listfile, seq_length, word_to_id):
     def_positions = [[t[1] for t in file_positions] for file_positions in def_positions]
     data = []
     for j in range(len(all_data)):
-        filedata = all_data[j]
+        filedata = list(all_data[j])
         file_positions = def_positions[j]
 
         num_sequences = math.ceil(len(filedata) / seq_length)
@@ -116,7 +116,7 @@ def get_data(path, listfile, seq_length, word_to_id):
 
 
 def partition_data(data, num_partitions):
-    total_sequences = sum([c.num_sequences for c in data])
+    total_sequences = sum(c.num_sequences for c in data)
     bucket_size = total_sequences // num_partitions
     data = sorted(data, key=lambda c: c.num_sequences)
     buckets = {}
