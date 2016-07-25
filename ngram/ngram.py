@@ -2,8 +2,7 @@ import getopt
 import os
 import sys
 import reader
-from nltk.model.ngram import LaplaceNgramModel
-import nltk.model.counter as model
+
 
 oov_threshold = 10
 
