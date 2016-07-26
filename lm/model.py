@@ -162,6 +162,10 @@ class AttentionModel(BasicModel):
     def var_mask(self):
         return self._is_var
 
+    @property
+    def num_tasks(self):
+        return self._num_tasks
+
     def create_cell(self, size=None):
         cell = super(AttentionModel, self).create_cell()
         cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, 2, self._att_in_lambda)

@@ -57,6 +57,9 @@ flags.DEFINE_string("model_path", None, "Model parameters to load. If train=True
                                         "will continue training from these parameters. If test=True,"
                                         "will test using these model parameters")
 flags.DEFINE_bool("att_in_lambda", False, "Use attention vectors in calculation of lambda")
+flags.DEFINE_string("save_path", "./out/model", "Path to save the final model")
+flags.DEFINE_string("checkpoint_path", "./out/checkpoint", "Path to save intermediate checkpoints, every 5 epochs")
+flags.DEFINE_string("events_path", "./out/save", "Path to save summary events")
 
 
 FLAGS = flags.FLAGS
@@ -99,14 +102,14 @@ def train(data_path, config):
         with tf.variable_scope("model", reuse=True, initializer=initializer):
             mvalid = create_model(config, False)
 
-        summary_writer = tf.train.SummaryWriter("./out/save", graph=session.graph)
+        summary_writer = tf.train.SummaryWriter(config.events_path, graph=session.graph)
         valid_perplexity = PerplexityHook(summary_writer, mvalid, valid_batcher)
 
         hooks = [
             SpeedHook(summary_writer, config.status_iterations, config.batch_size),
             LossHook(summary_writer, config.status_iterations),
             valid_perplexity,
-            SaveModelHook('./out/checkpoint', 1, 5)
+            SaveModelHook(config.checkpoint_path, 1, config.__dict__, 5)
         ]
         t1 = datetime.datetime.now()
         print("Building models took: %s" % (t1 - t0))
@@ -121,7 +124,7 @@ def train(data_path, config):
 
         saver = tf.train.Saver(tf.trainable_variables())
         print("Saving model...")
-        save_model(saver, session, './out/model/', m.predict, config.__dict__)
+        save_model(saver, session, config.save_path, m.predict, config.__dict__)
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)

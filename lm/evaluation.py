@@ -1,10 +1,13 @@
 import pickle
-import os
-import shutil
+
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
 
 import tensorflow as tf
 import tempfile
 import numpy as np
+from matplotlib.colors import NoNorm
 
 import pyreader
 from Trainer import get_initial_state, construct_feed_dict, extract_results, get_evals
@@ -12,7 +15,7 @@ from hooks import GeneratorHook, PerplexityHook, TopKAccuracyHook
 from pyreader import oov_id
 from tfrnn.batcher import PreBatched, QueuedSequenceBatcher
 from tfrnn.util import load_model
-from utils import get_file_list, copy_temp_files, create_model, copy_flags, FlagWrapper
+from utils import *
 
 
 def eval(data_path, config):
@@ -22,13 +25,17 @@ def eval(data_path, config):
     with open(os.path.join(data_path, "mapping.map"), "rb") as dict_file:
         word_to_id = pickle.load(dict_file)
 
-    with open(os.path.join(config.model_path, "config.pkl"), "rb") as config_file:
-        model_config_dict = pickle.load(config_file)
-        model_config = FlagWrapper(model_config_dict)
+    # with open(os.path.join(config.model_path, "config.pkl"), "rb") as config_file:
+    #     model_config_dict = pickle.load(config_file)
+        #  TEMPORARY, REMOVE THIS
+    #    model_config_dict["att_in_lambda"] = False
+    #    model_config = FlagWrapper(model_config_dict)
+
+    # print("Model config: %s" % model_config_dict)
 
     config.vocab_size = len(word_to_id)
     print("Vocab size: %d" % config.vocab_size)
-    run_tests(config, model_config, data_path, word_to_id)
+    run_tests(config, config, data_path, word_to_id)
 
 
 def run_tests(config, model_config, data_path, word_to_id):
@@ -61,12 +68,13 @@ def run_tests(config, model_config, data_path, word_to_id):
         batcher = PreBatched(files, config.batch_size, description="test") if config.use_prebatched \
             else QueuedSequenceBatcher(files, config.seq_length, config.batch_size, description="test")
 
-        perplexity = PerplexityHook(None, model, batcher)
-        perplexity(session, 1, 0, model.logits, 0, 0)
-        accuracy = TopKAccuracyHook(None, model, batcher, [1, 5])
-        accuracy(session, 1, 0, model.logits, 0, 0)
+        # perplexity = PerplexityHook(None, model, batcher)
+        # perplexity(session, 1, 0, model.logits, 0, 0)
+        # accuracy = TopKAccuracyHook(None, model, batcher, [1, 5])
+        # accuracy(session, 1, 0, model.logits, 0, 0)
         if model.is_attention_model:
-            vis = AttentionVisualiser(generator_model, word_to_id, data_path)
+            vis = AttentionVisualiser(generator_model, word_to_id, data_path,
+                                      model_config.max_attention, model.num_tasks)
             vis(session)
 
         if config.copy_temp:
@@ -74,7 +82,7 @@ def run_tests(config, model_config, data_path, word_to_id):
 
 
 class AttentionVisualiser:
-    def __init__(self, model, map, data_path):
+    def __init__(self, model, map, data_path, max_attention, num_tasks):
         if model.seq_length != 1 or model.batch_size != 1:
             raise ValueError("Attention Visualiser only works with a model with a batch size and sequence length of 1")
 
@@ -82,7 +90,10 @@ class AttentionVisualiser:
         self.map = map
         self.inverse_map = {v: k for k, v in map.items()}
         self.data_path = data_path
+        self.max_attention = max_attention
+        self.num_tasks = num_tasks
 
+        '''
         self.test_cases = [
             ["class", "MyClass", ":", "\n", "    ", "def", "__init__", "(",
              "self", ",", "model", ")", ":", "\n", "        ", "self", "."]
@@ -91,28 +102,100 @@ class AttentionVisualiser:
             [0, 0, 0, 0, 0, 0, 1, 0,
              0, 0, 1, 0, 0, 0, 0, 0, 0]
         ]
+        '''
+        self.test_cases = []
+        self.var_masks = []
         self.test_cases = [[self.map.get(t, oov_id) for t in testcase] for testcase in self.test_cases]
         self.test_files = ['debug/PyRepo.py']
 
     def __call__(self, session):
+        max_attention = self.max_attention
+
+        class PlotContainer:
+            def __init__(self, plot_data, lambda_data, tokens, vars):
+                self.plot_data = plot_data
+                self.lambda_data = lambda_data
+                self.vars = [""]*(max_attention-len(vars)) + list(vars)
+                self.tokens = tokens
+
         test_file_containers = []
         if self.test_files:
             test_file_containers = pyreader.get_data(self.data_path, self.test_files, 1, self.map)
 
         data = list(zip(self.test_cases, self.var_masks)) + \
-            list(zip([c.inputs[0] for c in test_file_containers], [c.var_flags[0] for c in test_file_containers]))
+            list(zip((list(flatmap(identity_map, c.inputs)) for c in test_file_containers), (list(flatmap(identity_map, c.var_flags)) for c in test_file_containers)))
 
         for testcase, var_mask in data:
             if len(testcase) != len(var_mask):
                 raise ValueError("Length of testcase does not match corresponding variable mask: %s" % testcase)
 
+            print("----------Test case----------\n")
             evals = get_evals([self.model.predict], self.model)
             state, att_states = get_initial_state(self.model)
 
-            for token, var_mask in zip(testcase, var_mask):
-                data = (np.array([[token]]), np.array([[1]]), np.array([[var_mask]]), np.array([1]))
+            current_plot_data = None
+            current_lambda_data = None
+            current_tokens = []
+            attns = []
+            plots = []
+            prev_mask = False
+
+            for i, (token, mask) in enumerate(zip(testcase, var_mask)):
+
+                data = (np.array([[token]]), np.array([[1]]), np.array([[mask]]), np.array([1]))
                 feed_dict = construct_feed_dict(self.model, data, state, att_states)
                 results = session.run(evals, feed_dict=feed_dict)
                 _, state, att_states, att_vec, lambda_vec = extract_results(results, evals, 1, self.model)
-                print("Token: %s\nAttention weights: %s\nLambda: %s" %
-                      (self.inverse_map[token], att_vec, lambda_vec))
+
+                if prev_mask:
+                    # Save the current container
+                    plots.append(PlotContainer(current_plot_data, current_lambda_data, current_tokens, attns))
+                    current_plot_data = None
+                    current_lambda_data = None
+                    current_tokens = []
+
+                    # Add the variable to the next container's attention
+                    if len(attns) >= self.max_attention:
+                        attns = attns[1:]
+                    attns.append(prev_token)
+
+                prev_mask = mask
+                prev_token = self.inverse_map[token]
+
+                plot_data = np.array([att_vec[0][0]])
+                lambda_data = np.array(lambda_vec)
+                current_plot_data = plot_data \
+                    if current_plot_data is None else np.concatenate([current_plot_data, plot_data])
+
+                current_lambda_data = lambda_data \
+                    if current_lambda_data is None else np.concatenate([current_lambda_data, lambda_data])
+
+                current_token = "%s%s" % ("(*)" if mask else "", self.inverse_map[token])
+                current_tokens.append(current_token)
+                print("%s : %s" % (current_token, lambda_vec))
+
+            fig, axes = plt.subplots(len(plots), 2, sharey="row", gridspec_kw={
+                'width_ratios': [10, 2],
+                'height_ratios': [len(plot.plot_data) for plot in plots]
+            })
+
+            fig.set_size_inches(30, 70)
+
+            def plot_heatmap(ax, data, x_labels, y_labels):
+                heatmap = ax.pcolor(data, cmap=plt.cm.Blues, norm=NoNorm())
+
+                # put the major ticks at the middle of each cell
+                ax.set_xticks(np.arange(data.shape[1])+0.5, minor=False)
+                ax.set_yticks(np.arange(data.shape[0])+0.5, minor=False)
+
+                ax.xaxis.tick_top()
+                ax.set_xticklabels(x_labels, minor=False)
+                ax.set_yticklabels(y_labels, minor=False)
+
+            for i, plot in enumerate(plots):
+                plot_heatmap(axes[i, 0], plot.plot_data, plot.vars, plot.tokens)
+                plot_heatmap(axes[i, 1], plot.lambda_data, ["LM", "Att"], plot.tokens)
+                axes[i, 0].invert_yaxis()
+
+            plt.savefig('./out/attention.png')
+            print("Generated file attention.png")

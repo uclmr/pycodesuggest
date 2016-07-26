@@ -4,6 +4,8 @@ import shutil
 import copy
 from glob import iglob
 
+import itertools
+
 from model import AttentionModel, BasicModel
 from model import AttentionOverOutputModel
 
@@ -56,3 +58,11 @@ class FlagWrapper:
 def copy_flags(flags):
     dict_copy = copy.copy(flags.__dict__)
     return FlagWrapper(dict_copy)
+
+
+def identity_map(x):
+    return x
+
+
+def flatmap(func, *iterable):
+    return itertools.chain.from_iterable(map(func, *iterable))
