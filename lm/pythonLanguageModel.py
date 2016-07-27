@@ -40,7 +40,7 @@ flags.DEFINE_boolean("use_prebatched", True, "Use prebatched data")
 flags.DEFINE_boolean("copy_temp", False, "Copy data to local temp directory")
 flags.DEFINE_integer("oov_threshold", 10, "Out of vocabulary threshold")
 flags.DEFINE_integer("epochs", 50, "Number of epochs to run")
-flags.DEFINE_boolean("attention", False, "Use the attention model")
+flags.DEFINE_string("attention", None, "Use the attention model")
 flags.DEFINE_string("attention_variant", None, "Variation of attention model to use. Possible values are: "
                                                "input, output")
 flags.DEFINE_float("init_scale", 0.1, "Initialisation scale")
@@ -56,10 +56,12 @@ flags.DEFINE_float("lr_decay", 0.9, "Learning rate decay factor")
 flags.DEFINE_string("model_path", None, "Model parameters to load. If train=True, "
                                         "will continue training from these parameters. If test=True,"
                                         "will test using these model parameters")
-flags.DEFINE_bool("att_in_lambda", False, "Use attention vectors in calculation of lambda")
+flags.DEFINE_string("lambda_type", "base", "Method to calculate lambda, possible values are base, fixed or size+att")
 flags.DEFINE_string("save_path", "./out/model", "Path to save the final model")
 flags.DEFINE_string("checkpoint_path", "./out/checkpoint", "Path to save intermediate checkpoints, every 5 epochs")
 flags.DEFINE_string("events_path", "./out/save", "Path to save summary events")
+flags.DEFINE_string("data_pattern", "all_{-type-}_data.dat", "Pattern for data files, use {-type-} as a placeholder"
+                                                             "for train/valid/test and leave out the part extension")
 
 
 FLAGS = flags.FLAGS
@@ -75,8 +77,8 @@ def train(data_path, config):
         print("Vocab size: %d" % vocab_size)
         sys.stdout.flush()
 
-        train_pattern = 'prebatched_train_data.part*' if config.use_prebatched else 'all_train_data.dat.part*'
-        valid_pattern = 'prebatched_valid_data.part*' if config.use_prebatched else 'all_valid_data.dat.part*'
+        train_pattern = config.data_pattern.replace("{-type-}", "train") + ".part*"
+        valid_pattern = config.data_pattern.replace("{-type-}", "valid") + ".part*"
 
         train_files = get_file_list(config, data_path, train_pattern, "train")
         valid_files = get_file_list(config, data_path, valid_pattern, "valid")
@@ -90,9 +92,11 @@ def train(data_path, config):
         config.vocab_size = vocab_size
 
         train_batcher = PreBatched(train_files, config.batch_size, description="train") if config.use_prebatched \
-            else QueuedSequenceBatcher(train_files, config.seq_length, config.batch_size, description="train")
+            else QueuedSequenceBatcher(train_files, config.seq_length, config.batch_size, description="train",
+                                       attns=config.attention)
         valid_batcher = PreBatched(valid_files, config.batch_size, description="valid") if config.use_prebatched \
-            else QueuedSequenceBatcher(valid_files, config.seq_length, config.batch_size, description="valid")
+            else QueuedSequenceBatcher(valid_files, config.seq_length, config.batch_size, description="valid",
+                                       attns=config.attention)
 
         t0 = datetime.datetime.now()
         initializer = tf.random_uniform_initializer(-config.init_scale, config.init_scale)
@@ -148,19 +152,6 @@ def preprocess(data_path, config):
     write_partitions(pyreader.partition_data(data, config.num_partitions),
                      os.path.join(data_path, config.output_file))
 
-    # DEBUGGING
-    '''
-    inv_map = {v: k for k, v in word_to_id.items()}
-    counter = 0
-    for datum in data:
-        tokens = [inv_map[j].replace("\n", "<NEWLINE>") for i in datum.inputs for j in i]
-        flags = [flag for f in datum.var_flags for flag in f]
-        with open("/Users/avishkar/output" + str(counter) + ".txt", "w") as f:
-            for pair in zip(tokens, flags):
-                f.write("%s : %s\n" % pair)
-        counter += 1
-    '''
-
 
 def write_partitions(partitions, filename_base):
     print("File: %s\nNumber of partitions: %d" % (filename_base, len(partitions)))
@@ -200,7 +191,15 @@ mode_flags = {
 }
 
 flag_validations = {
-    "batch_size>1": (lambda flags: flags.batch_size > 1, "Batch size must be larger than 1")
+    "batch_size>1": (lambda flags: flags.batch_size > 1, "Batch size must be larger than 1"),
+    "lambda_type": (lambda flags: flags.lambda_type in ["base", "fixed", "size+att"],
+                    "lambda_type must be one of 'base', 'fixed' or 'size+att'"),
+    "attention": (lambda flags: flags.attention is None or all([f in ["full", "identifiers"] for f in flags.attention]),
+                  "attention can only contain 'full' or 'identifiers', join using +"),
+    "attention_variant": (lambda flags: flags.attention_variant is None or flags.attention_variant in ["input", "output"],
+                          "attention_variant must be 'input' or 'output'"),
+    "attention+variant": (lambda flags: not flags.attention or flags.attention and flags.attention_variant is not None,
+                          "attention_variant parameter must be specified when using attention")
 }
 
 
@@ -220,7 +219,12 @@ def print_flags(flags):
     print()
 
 
+def adjust_flags():
+    if FLAGS.attention:
+        FLAGS.attention = FLAGS.attention.split("+")
+
 if __name__ == "__main__":
+    adjust_flags()
     validate_flags()
     print_flags(FLAGS)
 

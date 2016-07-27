@@ -25,7 +25,7 @@ def get_initial_state(model):
 
 
 def construct_feed_dict(model, seq_batch, state, att_states):
-    input_data, targets, var_flags, actual_lengths = seq_batch
+    input_data, targets, masks, actual_lengths = seq_batch
 
     feed_dict = {
         model.input_data: input_data,
@@ -34,7 +34,7 @@ def construct_feed_dict(model, seq_batch, state, att_states):
     }
 
     if model.is_attention_model:
-        feed_dict[model.var_mask] = var_flags  # TODO: Replace this with something more generic
+        feed_dict[model.masks] = masks  # TODO: Replace this with something more generic
 
     for i, (c, m) in enumerate(model.initial_state[0]) if model.is_attention_model else enumerate(model.initial_state):
         feed_dict[c], feed_dict[m] = state[i]
@@ -65,16 +65,26 @@ def iterate_batch(evals, model, batcher, session, hook):
     num_evals = len(evals)
     evals = get_evals(evals, model)
 
+    counter = 0
     for batch in batcher:
         state, att_states = get_initial_state(model)
 
         for seq_batch in batcher.sequence_iterator(batch):
             feed_dict = construct_feed_dict(model, seq_batch, state, att_states)
 
+            '''print("\nStep %d\n" % counter)
+            print_feed_dict(feed_dict)
+            counter += 1'''
             results = session.run(evals, feed_dict=feed_dict)
             results, state, att_states, _, _ = extract_results(results, evals, num_evals, model)
 
             hook(results, feed_dict[model.actual_lengths])
+
+
+def print_feed_dict(feed_dict):
+    for key in feed_dict:
+        print("%s : %s" % (key.name, key._shape))
+        print(feed_dict[key])
 
 
 class Trainer(object):

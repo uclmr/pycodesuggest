@@ -29,8 +29,6 @@ class ModelBase(object):
         if is_training and config.keep_prob < 1:
             inputs = tf.nn.dropout(inputs, config.keep_prob)
 
-        # Note, using time-major format (input is time * batch * embed  rather than batch * time * embed)
-        # is slightly more efficient
         output, state = self.rnn(cell, inputs)
 
         output = tf.reshape(output, [-1, size])
@@ -55,7 +53,6 @@ class ModelBase(object):
                                           config.max_grad_norm)
 
         self._lr = tf.Variable(0.0, trainable=False)
-        # self._optimizer = tf.train.AdamOptimizer()
         self._optimizer = tf.train.GradientDescentOptimizer(self.lr)
         self._train_op = self._optimizer.apply_gradients(zip(grads, tvars))
 
@@ -151,16 +148,18 @@ class BasicModel(ModelBase):
 
 class AttentionModel(BasicModel):
     def __init__(self, is_training, config):
-        self._is_var = tf.placeholder(tf.bool, [config.batch_size, config.seq_length], name="is_var")
+        self._num_attns = len(config.attention)
+        self._num_tasks = len(config.attention) + 1
+        self._masks = tf.placeholder(tf.bool,
+                                     [config.batch_size, config.seq_length, len(config.attention)], name="masks")
         self._max_attention = config.max_attention
-        self._num_tasks = 2
-        self._att_in_lambda = config.att_in_lambda
+        self._lambda_type = config.lambda_type
 
         super(AttentionModel, self).__init__(is_training, config)
 
     @property
-    def var_mask(self):
-        return self._is_var
+    def masks(self):
+        return self._masks
 
     @property
     def num_tasks(self):
@@ -168,12 +167,11 @@ class AttentionModel(BasicModel):
 
     def create_cell(self, size=None):
         cell = super(AttentionModel, self).create_cell()
-        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, 2, self._att_in_lambda)
+        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, self._num_attns, self._lambda_type)
         return cell
 
     def rnn(self, cell, inputs):
-        var_mask = tf.expand_dims(tf.cast(self.var_mask, tf.float32), 2)
-        inputs = tf.concat(2, [inputs, var_mask])
+        inputs = tf.concat(2, [inputs, tf.cast(self._masks, tf.float32)])
         return tf.nn.dynamic_rnn(cell, inputs, sequence_length=self.actual_lengths,
                                  initial_state=self._initial_state)
 
@@ -192,7 +190,7 @@ class AttentionOverOutputModel(AttentionModel):
 
     def create_cell(self, size=None):
         lstm = BasicModel.create_cell(self, size=self.size * 2)
-        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size, 2, self._att_in_lambda)
+        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size, self._num_attns, self._lambda_type)
         return cell
 
     def rnn(self, cell, inputs):

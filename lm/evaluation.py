@@ -57,7 +57,7 @@ def run_tests(config, model_config, data_path, word_to_id):
         generator = GeneratorHook(generator_model, word_to_id, sample_length=50)
         generator(session, 1, 0, generator_model.logits, 0, 0)
 
-        test_pattern = 'prebatched_test_data.part*' if config.use_prebatched else 'all_test_data.dat.part*'
+        test_pattern = config.data_pattern.replace("{-type-}", "test") + ".part*"
         files = get_file_list(config, data_path, test_pattern, "test")
 
         if config.copy_temp:
@@ -66,7 +66,8 @@ def run_tests(config, model_config, data_path, word_to_id):
             files = copy_temp_files(files, temp_dir)
 
         batcher = PreBatched(files, config.batch_size, description="test") if config.use_prebatched \
-            else QueuedSequenceBatcher(files, config.seq_length, config.batch_size, description="test")
+            else QueuedSequenceBatcher(files, config.seq_length, config.batch_size, description="test",
+                                       attns=config.attention)
 
         # perplexity = PerplexityHook(None, model, batcher)
         # perplexity(session, 1, 0, model.logits, 0, 0)
