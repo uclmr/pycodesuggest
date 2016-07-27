@@ -171,7 +171,7 @@ def prebatch(data_path, config):
 def vocab(data_path, config):
     print("Generating vocab file %s from from files in %s" % (config.vocab_file, config.list_file))
     list_file = os.path.join(data_path, config.list_file)
-    data_raw, _ = pyreader.read_data(data_path, list_file)
+    data_raw, _ = pyreader.read_data(data_path, list_file, gen_def_positions=False)
     data_raw = [[t[0] for t in file_tokens] for file_tokens in data_raw]
     word_to_id = pyreader.build_vocab(data_raw, config.oov_threshold)
     outpath = os.path.join(data_path, config.vocab_file)

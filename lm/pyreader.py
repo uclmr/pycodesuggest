@@ -28,7 +28,7 @@ class Container:
 
 
 # Reads and tokensises all python files in the given path
-def read_data(path, listfile, word_to_id=None):
+def read_data(path, listfile, word_to_id=None, gen_def_positions=True):
     if isinstance(listfile, list):
         python_files = [os.path.join(path, f) for f in listfile]
     else:
@@ -44,16 +44,17 @@ def read_data(path, listfile, word_to_id=None):
             source, tree = get_source_tree(filename)
             tokens = tokenize.generate_tokens(StringIO(source).readline)
 
-            walker = astwalker.ASTWalker()
-            walker.walk(tree)
-            data.append(((mapping(preprocess(tokenType, tokenVal)), start) for tokenType, tokenVal, start, _, _
+            data.append([(mapping(preprocess(tokenType, tokenVal)), start) for tokenType, tokenVal, start, _, _
                          in tokens
                          if tokenType != tokenize.COMMENT and
                          not tokenVal.startswith("'''") and
                          not tokenVal.startswith('"""') and
-                         (tokenType == tokenize.DEDENT or tokenVal != "")))
+                         (tokenType == tokenize.DEDENT or tokenVal != "")])
 
-            definition_positions.append(walker.definition_positions)
+            if gen_def_positions:
+                walker = astwalker.ASTWalker()
+                walker.walk(tree)
+                definition_positions.append(walker.definition_positions)
 
         except:
             print("Error when tokenizing %s: %s" % (filename, sys.exc_info()[0]))
