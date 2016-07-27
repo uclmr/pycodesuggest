@@ -13,6 +13,8 @@ from normalisation import get_source_tree
 
 pad_token, pad_id = "§PAD§", 0
 oov_token, oov_id = "§OOV§", 1
+indent_token = "§<indent>§"
+dedent_token = "§<dedent>§"
 number_token = "§NUM§"
 
 
@@ -49,7 +51,7 @@ def read_data(path, listfile, word_to_id=None):
                          if tokenType != tokenize.COMMENT and
                          not tokenVal.startswith("'''") and
                          not tokenVal.startswith('"""') and
-                         tokenVal != ""))
+                         (tokenType == tokenize.DEDENT or tokenVal != "")))
 
             definition_positions.append(walker.definition_positions)
 
@@ -62,6 +64,12 @@ def read_data(path, listfile, word_to_id=None):
 def preprocess(tokentype, tokenval):
     if tokentype == tokenize.NUMBER:
         return number_token
+
+    elif tokentype == tokenize.INDENT:
+        return indent_token
+
+    elif tokentype == tokenize.DEDENT:
+        return dedent_token
 
     return tokenval
 
