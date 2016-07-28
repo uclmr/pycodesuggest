@@ -3,9 +3,20 @@ import astor
 import ast
 import random
 
+from utils import flatmap, identity_map
+
 
 def get_position(node, offset=0):
     return node.lineno, node.col_offset + offset
+
+
+type_max_rands = {
+    "var": 4750, "function": 2900, "Class": 440, "attribute": 2400, "arg": 2400
+}
+
+
+def possible_identifiers():
+    return [key + str(i) for key in type_max_rands for i in range(type_max_rands[key])]
 
 
 class ASTWalker(astor.TreeWalk):
@@ -27,9 +38,6 @@ class ASTWalker(astor.TreeWalk):
         self.randomise = True
         self.allocated_random = {}
         self.definition_positions = []
-        self.type_max_rands = {
-            "var": 4750, "function": 2900, "Class": 440, "attribute": 2400, "arg": 2400
-        }
 
     def begin_scope(self, scope_name, class_scope=False):
         self.scope = self.scope + (scope_name,)
@@ -73,7 +81,7 @@ class ASTWalker(astor.TreeWalk):
         if typename not in self.allocated_random:
             self.allocated_random[typename] = []
 
-        max_rand = self.type_max_rands[typename]
+        max_rand = type_max_rands[typename]
         # Running out of random numbers to allocate, so instead do a linear search of unallocated numbers
         if len(self.allocated_random[typename]) >= (max_rand // 4)*3:
             value = 0

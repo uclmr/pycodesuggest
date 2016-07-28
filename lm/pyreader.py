@@ -75,14 +75,12 @@ def preprocess(tokentype, tokenval):
     return tokenval
 
 
-def build_vocab(data, oov_threshold):
-    counter = collections.Counter(itertools.chain(*data))
+def build_vocab(data, oov_threshold, force_include=None):
+    force_include = force_include or []
+    counter = collections.Counter(itertools.chain(itertools.chain(*data), force_include))
     count_pairs = sorted(counter.items(), key=lambda x: -x[1])
 
-    # print("%d words pre-filtering" % len(count_pairs))
-    # remove words that occur less than the threshold
-    count_pairs = (p for p in count_pairs if p[1] > oov_threshold)
-    # print("%d words post-filtering" % len(count_pairs))
+    count_pairs = (p for p in count_pairs if p[1] > oov_threshold or p[0] in force_include)
 
     words, _ = list(zip(*count_pairs))
     word_to_id = dict(zip(words, range(2, len(words) + 2)))
@@ -95,6 +93,9 @@ def get_data(path, listfile, seq_length, word_to_id):
     all_data, def_positions = read_data(path, listfile, word_to_id)
     def_positions = [[t[1] for t in file_positions] for file_positions in def_positions]
     data = []
+
+    non_vars = [word_to_id[indent_token], word_to_id[dedent_token]]
+
     for j in range(len(all_data)):
         filedata = list(all_data[j])
         file_positions = def_positions[j]
@@ -108,7 +109,8 @@ def get_data(path, listfile, seq_length, word_to_id):
         for i in range(num_sequences):
             x = [t[0] for t in filedata[i * seq_length:(i + 1) * seq_length]]
             y = [t[0] for t in filedata[i * seq_length + 1:(i + 1) * seq_length + 1]]
-            var_flags = [t[1] in file_positions for t in filedata[i * seq_length:(i + 1) * seq_length]]
+            var_flags = [t[1] in file_positions and t[0] not in non_vars
+                         for t in filedata[i * seq_length:(i + 1) * seq_length]]
             actual_length_x = len(x)
             actual_length_y = len(y)
 

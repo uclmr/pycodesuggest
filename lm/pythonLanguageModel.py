@@ -2,6 +2,7 @@ from __future__ import absolute_import
 from __future__ import print_function
 from __future__ import division
 
+import astwalker
 import evaluation
 import prebatcher
 import pyreader
@@ -49,7 +50,7 @@ flags.DEFINE_integer("num_layers", 1, "Number of LSTM layers")
 flags.DEFINE_integer("hidden_size", 200, "Size of hidden state")
 flags.DEFINE_float("keep_prob", 0.9, "1 - probability of dropout of input")
 flags.DEFINE_integer("num_samples", 100, "Number of samples for sampled softmax")
-flags.DEFINE_boolean("status_iterations", 1000, "Number of iterations before status messages are displayed")
+flags.DEFINE_integer("status_iterations", 1000, "Number of iterations before status messages are displayed")
 flags.DEFINE_integer("max_attention", 10, "Maximum size of attention matrix")
 flags.DEFINE_float("learning_rate", 1.0, "Gradient Descent Learning Rate")
 flags.DEFINE_float("lr_decay", 0.9, "Learning rate decay factor")
@@ -62,6 +63,7 @@ flags.DEFINE_string("checkpoint_path", "./out/checkpoint", "Path to save interme
 flags.DEFINE_string("events_path", "./out/save", "Path to save summary events")
 flags.DEFINE_string("data_pattern", "all_{-type-}_data.dat", "Pattern for data files, use {-type-} as a placeholder"
                                                              "for train/valid/test and leave out the part extension")
+flags.DEFINE_boolean("vocab_incl_ids", False, "Include normalised identifiers in the vocab")
 
 
 FLAGS = flags.FLAGS
@@ -173,7 +175,9 @@ def vocab(data_path, config):
     list_file = os.path.join(data_path, config.list_file)
     data_raw, _ = pyreader.read_data(data_path, list_file, gen_def_positions=False)
     data_raw = [[t[0] for t in file_tokens] for file_tokens in data_raw]
-    word_to_id = pyreader.build_vocab(data_raw, config.oov_threshold)
+
+    force_include = astwalker.possible_identifiers() if config.vocab_incl_ids else None
+    word_to_id = pyreader.build_vocab(data_raw, config.oov_threshold, force_include=force_include)
     outpath = os.path.join(data_path, config.vocab_file)
     with open(outpath, "wb") as f:
         pickle.dump(word_to_id, f)

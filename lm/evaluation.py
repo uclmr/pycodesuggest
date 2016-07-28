@@ -103,8 +103,8 @@ class AttentionVisualiser:
         self.test_cases = []
         self.var_masks = []
         self.test_cases = [[self.map.get(t, oov_id) for t in testcase] for testcase in self.test_cases]
-        self.test_files = ['mher/flower/pavement.py']
-        # self.test_files = ['debug/PyRepo.py']
+        # self.test_files = ['mher/flower/pavement.py']
+        self.test_files = ['debug/PyRepo.py']
 
     def __call__(self, session):
         max_attention = self.max_attention
@@ -121,7 +121,8 @@ class AttentionVisualiser:
             test_file_containers = pyreader.get_data(self.data_path, self.test_files, 1, self.map)
 
         data = list(zip(self.test_cases, self.var_masks)) + \
-            list(zip((list(flatmap(identity_map, c.inputs)) for c in test_file_containers), (list(flatmap(identity_map, c.var_flags)) for c in test_file_containers)))
+            list(zip((list(flatmap(identity_map, c.inputs)) for c in test_file_containers),
+                     (list(flatmap(identity_map, c.var_flags)) for c in test_file_containers)))
 
         for testcase, var_mask in data:
             if len(testcase) != len(var_mask):
