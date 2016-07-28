@@ -25,17 +25,13 @@ def eval(data_path, config):
     with open(os.path.join(data_path, "mapping.map"), "rb") as dict_file:
         word_to_id = pickle.load(dict_file)
 
-    # with open(os.path.join(config.model_path, "config.pkl"), "rb") as config_file:
-    #     model_config_dict = pickle.load(config_file)
-        #  TEMPORARY, REMOVE THIS
-    #    model_config_dict["att_in_lambda"] = False
-    #    model_config = FlagWrapper(model_config_dict)
-
-    # print("Model config: %s" % model_config_dict)
+    with open(os.path.join(config.model_path, "config.pkl"), "rb") as config_file:
+        model_config_dict = pickle.load(config_file)
+        model_config = FlagWrapper(model_config_dict)
 
     config.vocab_size = len(word_to_id)
     print("Vocab size: %d" % config.vocab_size)
-    run_tests(config, config, data_path, word_to_id)
+    run_tests(config, model_config, data_path, word_to_id)
 
 
 def run_tests(config, model_config, data_path, word_to_id):
@@ -54,7 +50,7 @@ def run_tests(config, model_config, data_path, word_to_id):
         load_model(session, config.model_path)
 
         print("Sample generation:")
-        generator = GeneratorHook(generator_model, word_to_id, sample_length=50)
+        generator = GeneratorHook(generator_model, word_to_id, model_config.attention, sample_length=50)
         generator(session, 1, 0, generator_model.logits, 0, 0)
 
         test_pattern = config.data_pattern.replace("{-type-}", "test") + ".part*"
@@ -67,7 +63,7 @@ def run_tests(config, model_config, data_path, word_to_id):
 
         batcher = PreBatched(files, config.batch_size, description="test") if config.use_prebatched \
             else QueuedSequenceBatcher(files, config.seq_length, config.batch_size, description="test",
-                                       attns=config.attention)
+                                       attns=model_config.attention)
 
         # perplexity = PerplexityHook(None, model, batcher)
         # perplexity(session, 1, 0, model.logits, 0, 0)
@@ -75,7 +71,7 @@ def run_tests(config, model_config, data_path, word_to_id):
         # accuracy(session, 1, 0, model.logits, 0, 0)
         if model.is_attention_model:
             vis = AttentionVisualiser(generator_model, word_to_id, data_path,
-                                      model_config.max_attention, model.num_tasks)
+                                      model_config.max_attention, model_config.attention)
             vis(session)
 
         if config.copy_temp:
@@ -83,7 +79,7 @@ def run_tests(config, model_config, data_path, word_to_id):
 
 
 class AttentionVisualiser:
-    def __init__(self, model, map, data_path, max_attention, num_tasks):
+    def __init__(self, model, map, data_path, max_attention, attns):
         if model.seq_length != 1 or model.batch_size != 1:
             raise ValueError("Attention Visualiser only works with a model with a batch size and sequence length of 1")
 
@@ -92,7 +88,7 @@ class AttentionVisualiser:
         self.inverse_map = {v: k for k, v in map.items()}
         self.data_path = data_path
         self.max_attention = max_attention
-        self.num_tasks = num_tasks
+        self.attns = attns
 
         '''
         self.test_cases = [
@@ -107,7 +103,8 @@ class AttentionVisualiser:
         self.test_cases = []
         self.var_masks = []
         self.test_cases = [[self.map.get(t, oov_id) for t in testcase] for testcase in self.test_cases]
-        self.test_files = ['debug/PyRepo.py']
+        self.test_files = ['mher/flower/pavement.py']
+        # self.test_files = ['debug/PyRepo.py']
 
     def __call__(self, session):
         max_attention = self.max_attention
@@ -142,8 +139,8 @@ class AttentionVisualiser:
             prev_mask = False
 
             for i, (token, mask) in enumerate(zip(testcase, var_mask)):
-
-                data = (np.array([[token]]), np.array([[1]]), np.array([[mask]]), np.array([1]))
+                att_mask = attention_masks(self.attns, [mask], 1)
+                data = (np.array([[token]]), np.array([[1]]), np.array([att_mask]), np.array([1]))
                 feed_dict = construct_feed_dict(self.model, data, state, att_states)
                 results = session.run(evals, feed_dict=feed_dict)
                 _, state, att_states, att_vec, lambda_vec = extract_results(results, evals, 1, self.model)
@@ -173,16 +170,17 @@ class AttentionVisualiser:
 
                 current_token = "%s%s" % ("(*)" if mask else "", self.inverse_map[token])
                 current_tokens.append(current_token)
-                print("%s : %s" % (current_token, lambda_vec))
+                # print("%s : %s" % (current_token, lambda_vec))
 
             fig, axes = plt.subplots(len(plots), 2, sharey="row", gridspec_kw={
-                'width_ratios': [10, 2],
+                'width_ratios': [self.max_attention, 2],
                 'height_ratios': [len(plot.plot_data) for plot in plots]
             })
 
-            fig.set_size_inches(30, 70)
+            fig.set_size_inches(int(self.max_attention/1.5), int(sum([len(plot.plot_data) for plot in plots])/3))
+            fig.tight_layout(pad=1.2)
 
-            def plot_heatmap(ax, data, x_labels, y_labels):
+            def plot_heatmap(ax, data, x_labels, y_labels, rotate=0):
                 heatmap = ax.pcolor(data, cmap=plt.cm.Blues, norm=NoNorm())
 
                 # put the major ticks at the middle of each cell
@@ -190,11 +188,11 @@ class AttentionVisualiser:
                 ax.set_yticks(np.arange(data.shape[0])+0.5, minor=False)
 
                 ax.xaxis.tick_top()
-                ax.set_xticklabels(x_labels, minor=False)
+                ax.set_xticklabels(x_labels, minor=False, rotation=rotate)
                 ax.set_yticklabels(y_labels, minor=False)
 
             for i, plot in enumerate(plots):
-                plot_heatmap(axes[i, 0], plot.plot_data, plot.vars, plot.tokens)
+                plot_heatmap(axes[i, 0], plot.plot_data, plot.vars, plot.tokens, 90)
                 plot_heatmap(axes[i, 1], plot.lambda_data, ["LM", "Att"], plot.tokens)
                 axes[i, 0].invert_yaxis()
 

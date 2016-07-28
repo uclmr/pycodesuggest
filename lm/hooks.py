@@ -4,6 +4,8 @@ import tensorflow as tf
 import numpy as np
 import sys
 
+from utils import attention_masks
+
 PERPLEXITY_TRACE_TAG = "Perplexity"
 
 
@@ -42,11 +44,12 @@ class PerplexityHook(TraceHook):
 
 # Pass the qualitative test set in to prime the samples
 class GeneratorHook(Hook):
-    def __init__(self, model, map, at_every_epoch=1, sample_length=20):
+    def __init__(self, model, map, attns, at_every_epoch=1, sample_length=20):
         if model.seq_length != 1 or model.batch_size != 1:
             raise ValueError("Generator Hook only works with a model with a batch size and sequence length of 1")
 
         self.model = model
+        self.attns = attns
         self.at_every_epoch = at_every_epoch
         self.prediction_op = tf.argmax(model.predict, 1)
         self.sample_length = sample_length
@@ -65,7 +68,8 @@ class GeneratorHook(Hook):
                 for i in range(len(testcase) + self.sample_length):
                     # TODO: Need to determine whether a generated token is a variable?
                     # Run it through the parser?
-                    data = (np.array([[self.map[output[i]]]]), np.array([[1]]), np.array([[False]]), np.array([1]))
+                    att_mask = attention_masks(self.attns, [0], 1)
+                    data = (np.array([[self.map[output[i]]]]), np.array([[1]]), np.array([att_mask]), np.array([1]))
                     feed_dict = construct_feed_dict(self.model, data, state, att_states)
 
                     results = sess.run(evals, feed_dict)

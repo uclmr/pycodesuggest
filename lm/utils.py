@@ -6,6 +6,8 @@ from glob import iglob
 
 import itertools
 
+import numpy as np
+
 from model import AttentionModel, BasicModel
 from model import AttentionOverOutputModel
 
@@ -46,6 +48,18 @@ def create_model(config, is_training):
         return AttentionOverOutputModel(is_training=is_training, config=config)
     else:
         return BasicModel(is_training=is_training, config=config)
+
+
+def attention_masks(attns, var_flags, length):
+    lst = []
+    if "full" in attns:
+        lst.append(np.ones([1, length]))
+    if "identifiers" in attns:
+        # lst.append(np.array([container.var_flags[seq][0:length]]))
+        lst.append(np.array([var_flags[0:length]]))
+
+    return np.transpose(np.concatenate(lst)) if lst else np.zeros([length, 0])
+
 
 class FlagWrapper:
     def __init__(self, dictionary):
