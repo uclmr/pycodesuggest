@@ -61,7 +61,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             attn_outputs = [output for output, _ in attn_outputs_alphas]
             attn_alphas = [alpha for _, alpha in attn_outputs_alphas]
 
-            lmda = self._lambda(h, attn_outputs)
+            lmda = self._lambda(h, attn_outputs, lm_input)
 
             outputs = [self._lm_output(lm_output)]
             outputs.extend(attn_outputs)
@@ -99,16 +99,24 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         out = tf.batch_matmul(packed, weights)
         return tf.squeeze(out, [2])
 
-    def _lambda(self, state, att_ouputs):
+    def _lambda(self, state, att_outputs, lm_input):
         with tf.variable_scope("Lambda"):
             if self.lambda_type == "fixed":
                 return tf.ones([tf.shape(state)[0], self._num_tasks]) / self._num_tasks
             else:
-                size = self._size * (len(att_ouputs)+1) if self.lambda_type == "size+att" else self._size
+                lambda_state = []
+                if "state" in self.lambda_type:
+                    lambda_state.append(state)
+                if "att" in self.lambda_type:
+                    lambda_state.extend(att_outputs)
+                if "input" in self.lambda_type:
+                    lambda_state.append(lm_input)
+
+                size = self._size * len(lambda_state)
                 w_lambda = tf.get_variable("W_lambda", [size, self._num_tasks])
-                b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
-                state = tf.concat(1, [state]+att_ouputs) if self.lambda_type == "size+att" else state
-                return tf.nn.softmax(tf.matmul(state, w_lambda) + b_lambda)
+                # b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
+                state = tf.concat(1, lambda_state)
+                return tf.nn.softmax(tf.matmul(state, w_lambda)) #+ b_lambda)
 
     def _attention_states(self, attn_input, lm_input, mask):
         new_attn_input = tf.concat(1, [

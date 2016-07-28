@@ -57,7 +57,9 @@ flags.DEFINE_float("lr_decay", 0.9, "Learning rate decay factor")
 flags.DEFINE_string("model_path", None, "Model parameters to load. If train=True, "
                                         "will continue training from these parameters. If test=True,"
                                         "will test using these model parameters")
-flags.DEFINE_string("lambda_type", "base", "Method to calculate lambda, possible values are base, fixed or size+att")
+flags.DEFINE_string("lambda_type", "state", "Method to calculate lambda, possible values are fixed, state, att, input."
+                                            "state, att and input can be combined using + "
+                                            "eg state+att for state and attention")
 flags.DEFINE_string("save_path", "./out/model", "Path to save the final model")
 flags.DEFINE_string("checkpoint_path", "./out/checkpoint", "Path to save intermediate checkpoints, every 5 epochs")
 flags.DEFINE_string("events_path", "./out/save", "Path to save summary events")
@@ -196,7 +198,7 @@ mode_flags = {
 
 flag_validations = {
     "batch_size>1": (lambda flags: flags.batch_size > 1, "Batch size must be larger than 1"),
-    "lambda_type": (lambda flags: flags.lambda_type in ["base", "fixed", "size+att"],
+    "lambda_type": (lambda flags: any(f in flags.lambda_type for f in ["fixed", "state", "att", "input"]),
                     "lambda_type must be one of 'base', 'fixed' or 'size+att'"),
     "attention": (lambda flags: flags.attention is None or all([f in ["full", "identifiers"] for f in flags.attention]),
                   "attention can only contain 'full' or 'identifiers', join using +"),
