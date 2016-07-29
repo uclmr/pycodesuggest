@@ -9,10 +9,6 @@ oov_token, oov_id = "§OOV§", 1
 number_token = "§NUM§"
 
 
-def identity(x):
-    return x
-
-
 def read_data(path, listfile):
     if isinstance(listfile, list):
         python_files = [os.path.join(path, f) for f in listfile]
@@ -38,10 +34,6 @@ def read_data(path, listfile):
             pass
 
     return data
-
-
-def flatmap(func, *iterable):
-    return itertools.chain.from_iterable(map(func, *iterable))
 
 
 def preprocess(tokentype, tokenval):

@@ -12,9 +12,11 @@ import gc
 import tensorflow as tf
 import time
 
+import astwalker
 import datawriter
 import pyreader
 from model import BasicModel
+from normalisation import get_source_tree
 
 
 def read_data(path):
@@ -71,7 +73,6 @@ def data_test():
 
         coord.request_stop()
         coord.join(threads)
-
 
 
 
@@ -199,11 +200,27 @@ def load_data_into_queue(path, listfile, session, model, seq_length, word_to_id)
             print("Error when tokenizing %s: %s" % (filename, sys.exc_info()[0]))
 
 
+class Test123:
+    def __init__(self):
+        self.prop1 = "Hello"
+        self.prop2 = None
+
+
 def testing():
-    with open("/Volumes/SAMSUNG/pythonRepos/buckyroberts/Source-Code-from-Tutorials/Python/26_workingsolution_python.py") as f:
-        print(len(f.readlines()))
 
+    c = Test123()
+    if c.prop1:
+        print("Prop1")
+    if c.prop2:
+        print("Prop2")
+    if c.prop3:
+        print("Prop3")
 
+    path = "/Volumes/SAMSUNG/pythonRepos"
+    file = 'pantsbuild/pants/src/python/pants/util/xml_parser.py'
+    source, tree = get_source_tree(os.path.join(path, file.strip()))
+    walker = astwalker.ASTWalker()
+    walker.walk(tree)
 
 
 if __name__ == "__main__":
