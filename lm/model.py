@@ -197,3 +197,14 @@ class AttentionOverOutputModel(AttentionModel):
         output, state = super(AttentionOverOutputModel, self).rnn(cell, inputs)
         output = tf.slice(output, [0, 0, 0], [-1, -1, self.size])
         return output, state
+
+
+class AttentionWithoutLambdaModel(AttentionModel):
+    def __init__(self, is_training, config):
+        super(AttentionWithoutLambdaModel, self).__init__(is_training, config)
+
+    def create_cell(self, size=None):
+        lstm = BasicModel.create_cell(self)
+        cell = attention_rnn.AttentionWithoutLambdaCell(lstm, self._max_attention, self.size,
+                                                        self._num_attns, self._lambda_type)
+        return cell

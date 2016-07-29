@@ -8,8 +8,7 @@ import itertools
 
 import numpy as np
 
-from model import AttentionModel, BasicModel
-from model import AttentionOverOutputModel
+from model import *
 
 
 def get_file_list(config, data_path, pattern, description):
@@ -38,14 +37,12 @@ def copy_temp_files(files, temp_dir):
 
 
 def create_model(config, is_training):
-    if (config.attention and not config.attention_variant) \
-            or (config.attention and config.attention_variant not in ["input", "output"]):
-        raise ValueError("Must specify a valid value for attention_variant when attention flag is set")
-
     if config.attention and config.attention_variant == "input":
         return AttentionModel(is_training=is_training, config=config)
     elif config.attention and config.attention_variant == "output":
         return AttentionOverOutputModel(is_training=is_training, config=config)
+    elif config.attention and config.attention_variant == "exlambda":
+        return AttentionWithoutLambdaModel(is_training=is_training, config=config)
     else:
         return BasicModel(is_training=is_training, config=config)
 

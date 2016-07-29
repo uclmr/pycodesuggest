@@ -144,7 +144,8 @@ class AttentionVisualiser:
                 data = (np.array([[token]]), np.array([[1]]), np.array([att_mask]), np.array([1]))
                 feed_dict = construct_feed_dict(self.model, data, state, att_states)
                 results = session.run(evals, feed_dict=feed_dict)
-                _, state, att_states, att_vec, lambda_vec = extract_results(results, evals, 1, self.model)
+                prediction, state, att_states, att_vec, lambda_vec = extract_results(results, evals, 1, self.model)
+                predicted = np.argmax(prediction)
 
                 if prev_mask:
                     # Save the current container

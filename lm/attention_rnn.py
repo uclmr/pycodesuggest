@@ -67,7 +67,9 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             outputs.extend(attn_outputs)
 
             final_output = self._weighted_output(outputs, lmda)
-            new_attn_states = [self._attention_states(attn_inputs[i], self._attn_input(lm_input, lm_output), masks[i])
+            new_attn_states = [self._attention_states(attn_inputs[i],
+                                                      self._attn_input(lm_input, lm_output, final_output),
+                                                      masks[i])
                                for i in range(self._num_attns)]
             # Change lm_input above for the different attention methods (eg to a slice of lm_output)
 
@@ -86,7 +88,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         '''
         return lm_output
 
-    def _attn_input(self, lm_input, lm_output):
+    def _attn_input(self, lm_input, lm_output, final_output):
         '''
         Determines what (part) of the input or language model output to use as the current input for the attention model
         '''
@@ -145,8 +147,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
 
 
 class AttentionOverOutputCell(AttentionCell):
-    def __init__(self, cell, attn_length, size, num_attns, att_in_lambda):
-        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_attns, att_in_lambda)
+    def __init__(self, cell, attn_length, size, num_attns, lambda_type):
+        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_attns, lambda_type)
 
     def _state(self, state):
         projected_state = tf.contrib.layers.linear(state[-1][-1], self._size)
@@ -158,7 +160,7 @@ class AttentionOverOutputCell(AttentionCell):
         '''
         return lm_output[:, :self._size]
 
-    def _attn_input(self, lm_input, lm_output):
+    def _attn_input(self, lm_input, lm_output, final_output):
         '''
         Determines what (part) of the input or language model output to use as the current input for the attention model
         '''
@@ -171,4 +173,17 @@ class AttentionOverOutputCell(AttentionCell):
         '''
         output = super(AttentionOverOutputCell, self)._weighted_output(outputs, weights)  # batch x (size*2)
         output = tf.pad(output, [[0, 0], [0, self._size]])
+        return output
+
+
+class AttentionWithoutLambdaCell(AttentionCell):
+    def __init__(self, cell, attn_length, size, num_attns, lambda_type):
+        super(AttentionWithoutLambdaCell, self).__init__(cell, attn_length, size, num_attns, lambda_type)
+
+    def _lambda(self, state, att_outputs, lm_input):
+        with tf.variable_scope("Lambda"):
+            return tf.ones([tf.shape(state)[0], self._num_tasks])
+
+    def _weighted_output(self, outputs, weights):
+        output = tf.nn.rnn_cell._linear(outputs, self._size, True)
         return output
