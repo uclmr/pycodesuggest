@@ -23,7 +23,7 @@ class ModelBase(object):
 
         self._initial_state = cell.zero_state(batch_size, tf.float32)
 
-        embedding = tf.get_variable("embedding", [vocab_size, size])
+        self._embedding = embedding = tf.get_variable("embedding", [vocab_size, size])
         inputs = tf.gather(embedding, input_data)
 
         if is_training and config.keep_prob < 1:
@@ -116,6 +116,10 @@ class ModelBase(object):
     @property
     def is_attention_model(self):
         raise NotImplementedError
+
+    @property
+    def embedding_variable(self):
+        return self._embedding
 
 
 class BasicModel(ModelBase):

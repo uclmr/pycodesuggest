@@ -131,8 +131,10 @@ def train(data_path, config):
         trainer(train_batcher, m.loss, session, config.learning_rate, config.lr_decay, load_func)
 
         saver = tf.train.Saver(tf.trainable_variables())
+        embedding_saver = tf.train.Saver([m.embedding_variable])
         print("Saving model...")
         save_model(saver, session, config.save_path, m.predict, config.__dict__)
+        embedding_saver.save(session, os.path.join(config.save_path, "embedding.tf"))
 
         if config.copy_temp:
             shutil.rmtree(temp_dir)
