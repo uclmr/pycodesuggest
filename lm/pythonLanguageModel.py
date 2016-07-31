@@ -19,7 +19,7 @@ from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
 from hooks import PerplexityHook
 
-from tfrnn.util import save_model, load_model
+from tfrnn.util import save_model, load_model, load_variables
 from utils import get_file_list, copy_temp_files, create_model
 
 flags = tf.flags
@@ -66,6 +66,7 @@ flags.DEFINE_string("events_path", "./out/save", "Path to save summary events")
 flags.DEFINE_string("data_pattern", "all_{-type-}_data.dat", "Pattern for data files, use {-type-} as a placeholder"
                                                              "for train/valid/test and leave out the part extension")
 flags.DEFINE_boolean("vocab_incl_ids", False, "Include normalised identifiers in the vocab")
+flags.DEFINE_string("embedding_path", None, "Path to load embeddings from")
 
 
 FLAGS = flags.FLAGS
@@ -122,10 +123,14 @@ def train(data_path, config):
         t1 = datetime.datetime.now()
         print("Building models took: %s" % (t1 - t0))
 
-        load_func = None
-        if config.model_path is not None:
-            load_func = lambda: load_model(session, config.model_path)
-            print("Continuing training from model: %s" % config.model_path)
+        def load_func():
+            if config.model_path is not None:
+                load_model(session, config.model_path)
+                print("Continuing training from model: %s" % config.model_path)
+            if config.embedding_path is not None:
+                load_variables(session, os.path.join(config.model_path, "embedding.tf"),
+                               [m.embedding_variable])
+                print("Loading embedding vectors from: %s" % config.embedding_path)
 
         trainer = Trainer(m.optimizer, config.epochs, hooks, m, m.train_op)
         trainer(train_batcher, m.loss, session, config.learning_rate, config.lr_decay, load_func)
