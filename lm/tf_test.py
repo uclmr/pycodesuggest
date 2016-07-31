@@ -267,5 +267,39 @@ def test5():
             y2 = tf.identity(x, name='cc')
             print(y2.name)
 
+
+def test6():
+    num_inputs = 10
+    num_weeks = 5
+    num_classes = 2
+    state_size = 50
+
+    sess = tf.InteractiveSession()
+
+    #Inputs
+    x = tf.placeholder(tf.float32, [None, num_inputs])
+
+    #Special RNN TF Input Shape
+    x_ = tf.reshape(x, [1, num_weeks, num_inputs])
+
+    #Define the labels
+    y_ = tf.placeholder(tf.float32, [None, num_classes])
+
+    #Define RNN Cell
+    #RNN's method for looking back in time.
+    cell = tf.nn.rnn_cell.BasicRNNCell(state_size)
+    #Intelligently handles recursion instead of unrolling full computation.
+    outputs, states = tf.nn.dynamic_rnn(cell, x_, dtype = tf.float32, initial_state = None)
+
+    #Define Weights and Biases
+    W1 = tf.Variable(tf.truncated_normal([state_size, num_classes], stddev =1.0 / np.sqrt(num_inputs)))
+    b1 = tf.Variable(tf.constant(0.1, shape = [num_classes]))
+
+    #reshape output for normal usage
+    h1 = tf.reshape(outputs, [-1, state_size])
+
+    #softmax output, remember, its a classifier
+    y = tf.nn.softmax(tf.matmul(h1, W1) + b1)
+
 if __name__ == "__main__":
-    test5()
+    test6()

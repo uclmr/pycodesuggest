@@ -80,7 +80,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             return final_output, states
 
     def _state(self, state):
-        return state[-1][-1]  # The last layer's recurrent state
+        return tf.contrib.layers.linear(tf.concat(1, state[-1]), self._size)
 
     def _lm_output(self, lm_output):
         '''
