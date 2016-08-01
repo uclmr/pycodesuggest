@@ -128,7 +128,7 @@ def train(data_path, config):
                 load_model(session, config.model_path)
                 print("Continuing training from model: %s" % config.model_path)
             if config.embedding_path is not None:
-                load_variables(session, os.path.join(config.model_path, "embedding.tf"),
+                load_variables(session, os.path.join(config.embedding_path, "embedding.tf"),
                                [m.embedding_variable])
                 print("Loading embedding vectors from: %s" % config.embedding_path)
 
