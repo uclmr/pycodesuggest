@@ -67,6 +67,9 @@ flags.DEFINE_string("data_pattern", "all_{-type-}_data.dat", "Pattern for data f
                                                              "for train/valid/test and leave out the part extension")
 flags.DEFINE_boolean("vocab_incl_ids", False, "Include normalised identifiers in the vocab")
 flags.DEFINE_string("embedding_path", None, "Path to load embeddings from")
+flags.DEFINE_boolean("embedding_trainable", True, "Flag indicating whether the embeddings are trainable or not."
+                                                  "Useful if embeddings are provided with embedding_path which should"
+                                                  "not be updated during training")
 
 
 FLAGS = flags.FLAGS
