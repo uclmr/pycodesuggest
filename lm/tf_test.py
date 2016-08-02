@@ -51,5 +51,16 @@ def test2():
         print(state_tiled.eval())
 
 
+def test3():
+    with tf.Session() as sess:
+        k = 3
+        batch = 4
+        counts = tf.constant([[1], [3], [2], [4]])
+        alpha = tf.constant([[0.0, 0.0, 1.0], [0, 5, -2], [0, 9, -9], [0, 0, 0]])
+        print(alpha.eval())
+        print(tf.minimum(counts, k).eval())
+        alpha = tfutils.jagged_softmax(alpha, counts, k)
+        print(alpha.eval())
+
 if __name__ == "__main__":
-    test2()
+    test3()

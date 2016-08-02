@@ -130,7 +130,7 @@ class AttentionVisualiser:
 
             print("----------Test case----------\n")
             evals = get_evals([self.model.predict], self.model)
-            state, att_states = get_initial_state(self.model)
+            state, att_states, att_counts = get_initial_state(self.model)
 
             current_plot_data = None
             current_lambda_data = None
@@ -142,9 +142,10 @@ class AttentionVisualiser:
             for i, (token, mask) in enumerate(zip(testcase, var_mask)):
                 att_mask = attention_masks(self.attns, [mask], 1)
                 data = (np.array([[token]]), np.array([[1]]), np.array([att_mask]), np.array([1]))
-                feed_dict = construct_feed_dict(self.model, data, state, att_states)
+                feed_dict = construct_feed_dict(self.model, data, state, att_states, att_counts)
                 results = session.run(evals, feed_dict=feed_dict)
-                prediction, state, att_states, att_vec, lambda_vec = extract_results(results, evals, 1, self.model)
+                prediction, state, att_states, att_counts, att_vec, lambda_vec = \
+                    extract_results(results, evals, 1, self.model)
                 predicted = np.argmax(prediction)
 
                 if prev_mask:

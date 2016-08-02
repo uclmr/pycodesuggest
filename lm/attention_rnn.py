@@ -149,8 +149,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             m2 = tf.reshape(tf.tile(m2, [1, self._attn_length]), [-1, self._size])  # (batch*k, size)
             M = tf.tanh(m1 + m2)  # (batch*k, size)
             alpha = tf.reshape(tf.matmul(M, w), [-1, self._attn_length])  # (batch, k)
-            alpha = tf.nn.softmax(alpha)  # (batch, k)
-            # alpha = jagged_softmax(alpha, attn_counts, self._attn_length)
+            # alpha = tf.nn.softmax(alpha)  # (batch, k)
+            alpha = jagged_softmax(alpha, attn_counts, self._attn_length)
             alpha_shaped = tf.expand_dims(alpha, 2)  # (batch, k, 1)
 
             attn_vec = tf.reduce_sum(attn_input * alpha_shaped, 1)
