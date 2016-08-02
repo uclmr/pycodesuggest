@@ -1,5 +1,7 @@
 import tensorflow as tf
 
+from tfutils import jagged_softmax
+
 
 class AttentionCell(tf.nn.rnn_cell.RNNCell):
     def __init__(self, cell, attn_length, size, num_attns, lambda_type):
@@ -21,10 +23,11 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         attn_sizes = [self._size * self._attn_length] * self._num_attns
         alpha_sizes = [self._attn_length] * self._num_attns
 
-        size = (self._cell.state_size,
-                tuple(attn_sizes),
-                tuple(alpha_sizes),
-                self._num_tasks)
+        size = (self._cell.state_size,  # Language model state
+                tuple(attn_sizes),  # Attention "memory"
+                tuple([1] * self._num_attns),  # Attention Count for each attention mechanism
+                tuple(alpha_sizes),  # Alpha vectors (distribution over attention memory)
+                self._num_tasks)  # Number of tasks for lambda
 
         return size
 
@@ -43,6 +46,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         '''
         with tf.variable_scope(scope or type(self).__name__):
             attn_states = state[1]
+            attn_counts = state[2]
             if len(attn_states) != self._num_tasks - 1:
                 raise ValueError("Expected %d attention states but got %d" % (self._num_tasks - 1, len(attn_states)))
 
@@ -55,8 +59,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
                            for attn_state in attn_states]
 
             lm_output, new_state = self._cell(lm_input, state)
-            h = self._state(new_state)
-            attn_outputs_alphas = [self._attention(h, attn_inputs[i], "Attention" + str(i))
+            h = self._state(lm_output, new_state)
+            attn_outputs_alphas = [self._attention(h, attn_inputs[i], attn_counts[i], "Attention" + str(i))
                                    for i in range(self._num_attns)]
             attn_outputs = [output for output, _ in attn_outputs_alphas]
             attn_alphas = [alpha for _, alpha in attn_outputs_alphas]
@@ -67,19 +71,22 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             outputs.extend(attn_outputs)
 
             final_output = self._weighted_output(outputs, lmda)
-            new_attn_states = [self._attention_states(attn_inputs[i],
-                                                      self._attn_input(lm_input, lm_output, final_output),
-                                                      masks[i])
-                               for i in range(self._num_attns)]
+            new_attn_states = \
+                [self._attention_states(attn_inputs[i],
+                                        attn_counts[i],
+                                        self._attn_input(lm_input, lm_output, final_output),
+                                        masks[i])
+                 for i in range(self._num_attns)]
             # Change lm_input above for the different attention methods (eg to a slice of lm_output)
 
             states = (new_state,
-                      tuple([tf.reshape(ns, [-1, self._attn_length * self._size]) for ns in new_attn_states]),
+                      tuple([tf.reshape(ns[0], [-1, self._attn_length * self._size]) for ns in new_attn_states]),
+                      tuple(ns[1] for ns in new_attn_states),
                       tuple(attn_alphas),
                       lmda)
             return final_output, states
 
-    def _state(self, state):
+    def _state(self, lm_output, state):
         return tf.contrib.layers.linear(tf.concat(1, state[-1]), self._size)
 
     def _lm_output(self, lm_output):
@@ -116,31 +123,35 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
 
                 size = self._size * len(lambda_state)
                 w_lambda = tf.get_variable("W_lambda", [size, self._num_tasks])
-                # b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
+                b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
                 state = tf.concat(1, lambda_state)
-                return tf.nn.softmax(tf.matmul(state, w_lambda)) #+ b_lambda)
+                return tf.nn.softmax(tf.matmul(state, w_lambda) + b_lambda)
 
-    def _attention_states(self, attn_input, lm_input, mask):
+    def _attention_states(self, attn_input, attn_count, lm_input, mask):
         new_attn_input = tf.concat(1, [
             tf.slice(attn_input, [0, 1, 0], [-1, -1, -1]),
             tf.expand_dims(lm_input, 1)
         ])
+
         new_attn_input = tf.select(mask, new_attn_input, attn_input)
-        return new_attn_input
+        new_attn_count = tf.select(mask, attn_count + 1, attn_count)
+        return new_attn_input, new_attn_count
 
-    def _attention(self, state, attn_input, scope):
+    def _attention(self, state, attn_input, attn_counts, scope):
         with tf.variable_scope(scope):
-            w = tf.expand_dims(tf.get_variable('w', [self._size]), 1)
-            W_input = tf.get_variable("W_input", [self._size, self._size])
-            W_state = tf.get_variable("W_state", [self._size, self._size])
+            w = tf.get_variable('w', [self._size, 1])  # (size, 1)
+            # W_input = tf.get_variable("W_input", [self._size, self._size])  # (size, size)
+            # W_state = tf.get_variable("W_state", [self._size, self._size])  # (size, size)
 
-            attn_input_shaped = tf.reshape(attn_input, [-1, self._size])
-            m1 = tf.matmul(attn_input_shaped, W_input)
-            m2 = tf.tile(tf.matmul(state, W_state), [self._attn_length, 1])
-            M = tf.tanh(m1 + m2)
-            alpha = tf.reshape(tf.matmul(M, w), [-1, self._attn_length])
-            alpha = tf.nn.softmax(alpha)
-            alpha_shaped = tf.expand_dims(alpha, 2)
+            attn_input_shaped = tf.reshape(attn_input, [-1, self._size])  # (batch, k, size) -> (batch*k, size)
+            m1 = tf.contrib.layers.linear(attn_input_shaped, self._size)  # (batch*k, size)
+            m2 = tf.contrib.layers.linear(state, self._size)  # (batch, size)
+            m2 = tf.reshape(tf.tile(m2, [1, self._attn_length]), [-1, self._size])  # (batch*k, size)
+            M = tf.tanh(m1 + m2)  # (batch*k, size)
+            alpha = tf.reshape(tf.matmul(M, w), [-1, self._attn_length])  # (batch, k)
+            alpha = tf.nn.softmax(alpha)  # (batch, k)
+            # alpha = jagged_softmax(alpha, attn_counts, self._attn_length)
+            alpha_shaped = tf.expand_dims(alpha, 2)  # (batch, k, 1)
 
             attn_vec = tf.reduce_sum(attn_input * alpha_shaped, 1)
             return attn_vec, alpha
@@ -150,9 +161,8 @@ class AttentionOverOutputCell(AttentionCell):
     def __init__(self, cell, attn_length, size, num_attns, lambda_type):
         super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_attns, lambda_type)
 
-    def _state(self, state):
-        projected_state = tf.contrib.layers.linear(state[-1][-1], self._size)
-        return projected_state
+    def _state(self, lm_output, state):
+        return tf.contrib.layers.linear(tf.concat(1, state[-1]), self._size)
 
     def _lm_output(self, lm_output):
         '''
@@ -180,10 +190,22 @@ class AttentionWithoutLambdaCell(AttentionCell):
     def __init__(self, cell, attn_length, size, num_attns, lambda_type):
         super(AttentionWithoutLambdaCell, self).__init__(cell, attn_length, size, num_attns, lambda_type)
 
-    def _lambda(self, state, att_outputs, lm_input):
-        with tf.variable_scope("Lambda"):
-            return tf.ones([tf.shape(state)[0], self._num_tasks])
+    def _state(self, lm_output, state):
+        # Second partition of the lstm output is the "key" used to drive the attention mechanisms
+        return lm_output[:, self._size:self._size * 2]
+
+    def _lm_output(self, lm_output):
+        # First partition of the lstm output is the language model
+        return lm_output[:, :self._size]
+
+    def _attn_input(self, lm_input, lm_output, final_output):
+        return lm_output[:, self._size * 2:]
+
+    # def _lambda(self, state, att_outputs, lm_input):
+    #    with tf.variable_scope("Lambda"):
+    #        return tf.ones([tf.shape(state)[0], self._num_tasks])
 
     def _weighted_output(self, outputs, weights):
-        output = tf.nn.rnn_cell._linear(outputs, self._size, True)
+        output = tf.tanh(tf.contrib.layers.linear(tf.concat(1, outputs), self._size))
+        output = tf.pad(output, [[0, 0], [0, self._size * 2]])
         return output

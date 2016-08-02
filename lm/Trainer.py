@@ -8,8 +8,8 @@ def get_evals(evals, model):
         evals.append(m)
 
     if model.is_attention_model:
-        evals.extend(model.final_state[1] + model.final_state[2])
-        evals.append(model.final_state[3])
+        evals.extend(model.final_state[1] + model.final_state[2] + model.final_state[3])
+        evals.append(model.final_state[4])
 
     return evals
 
@@ -17,14 +17,16 @@ def get_evals(evals, model):
 def get_initial_state(model):
     state = []
     att_states = None
+    att_counts = None
     for c, m in model.initial_state[0] if model.is_attention_model else model.initial_state:
         state.append((c.eval(), m.eval()))
     if model.is_attention_model:
         att_states = [s.eval() for s in list(model.initial_state[1])]
-    return state, att_states
+        att_counts = [s.eval() for s in list(model.initial_state[2])]
+    return state, att_states, att_counts
 
 
-def construct_feed_dict(model, seq_batch, state, att_states):
+def construct_feed_dict(model, seq_batch, state, att_states, att_counts):
     input_data, targets, masks, actual_lengths = seq_batch
 
     feed_dict = {
@@ -42,6 +44,7 @@ def construct_feed_dict(model, seq_batch, state, att_states):
     if model.is_attention_model:
         for i in range(len(model.initial_state[1])):
             feed_dict[model.initial_state[1][i]] = att_states[i]
+            feed_dict[model.initial_state[2][i]] = att_counts[i]
 
     return feed_dict
 
@@ -55,10 +58,11 @@ def extract_results(results, evals, num_evals, model):
 
     num_att_states = len(model.final_state[1]) if model.is_attention_model else 0
     att_states = results[state_end:state_end + num_att_states] if model.is_attention_model else None
-    alpha_states = results[state_end+num_att_states:state_end+num_att_states*2] if model.is_attention_model else None
+    att_counts = results[state_end+num_att_states:state_end + num_att_states*2] if model.is_attention_model else None
+    alpha_states = results[state_end+num_att_states*2:state_end+num_att_states*3] if model.is_attention_model else None
     lambda_state = results[-1] if model.is_attention_model else None
 
-    return results[0:num_evals], state, att_states, alpha_states, lambda_state
+    return results[0:num_evals], state, att_states, att_counts, alpha_states, lambda_state
 
 
 def iterate_batch(evals, model, batcher, session, hook):
@@ -67,16 +71,16 @@ def iterate_batch(evals, model, batcher, session, hook):
 
     counter = 0
     for batch in batcher:
-        state, att_states = get_initial_state(model)
+        state, att_states, att_counts = get_initial_state(model)
 
         for seq_batch in batcher.sequence_iterator(batch):
-            feed_dict = construct_feed_dict(model, seq_batch, state, att_states)
+            feed_dict = construct_feed_dict(model, seq_batch, state, att_states, att_counts)
 
             '''print("\nStep %d\n" % counter)
             print_feed_dict(feed_dict)
             counter += 1'''
             results = session.run(evals, feed_dict=feed_dict)
-            results, state, att_states, _, _ = extract_results(results, evals, num_evals, model)
+            results, state, att_states, att_counts, _, _ = extract_results(results, evals, num_evals, model)
 
             hook(results, feed_dict[model.actual_lengths])
 

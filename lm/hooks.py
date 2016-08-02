@@ -63,14 +63,14 @@ class GeneratorHook(Hook):
             evals = get_evals([self.prediction_op], self.model)
             for testcase in self.test_cases:
                 output = list(testcase)
-                state, att_states = get_initial_state(self.model)
+                state, att_states, att_counts = get_initial_state(self.model)
 
                 for i in range(len(testcase) + self.sample_length):
                     # TODO: Need to determine whether a generated token is a variable?
                     # Run it through the parser?
                     att_mask = attention_masks(self.attns, [0], 1)
                     data = (np.array([[self.map[output[i]]]]), np.array([[1]]), np.array([att_mask]), np.array([1]))
-                    feed_dict = construct_feed_dict(self.model, data, state, att_states)
+                    feed_dict = construct_feed_dict(self.model, data, state, att_states, att_counts)
 
                     results = sess.run(evals, feed_dict)
                     results, state, att_states, _, _ = extract_results(results, evals, 1, self.model)

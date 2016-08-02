@@ -98,3 +98,15 @@ def replace_matrix_row(matrix, index, row_vector, row_size=None):
     return tf.cond(index >= row_size,
                    shift_and_append,
                    replace)
+
+
+def jagged_softmax(input, counts, max):
+    counts = tf.cast(tf.squeeze(counts, [1]), tf.int32)
+    inputs = tf.unpack(input)
+    for i in range(len(inputs)):
+        current = inputs[i]
+        sm = tf.expand_dims(tf.slice(current, [max - counts[i]], [-1]), 0)
+        sm = tf.nn.softmax(sm)
+        inputs[i] = tf.concat(0, [tf.zeros([max-counts[i]]), tf.squeeze(sm, [0])])
+    output = tf.pack(inputs)
+    return output
