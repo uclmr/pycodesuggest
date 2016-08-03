@@ -202,16 +202,16 @@ class AttentionWithoutLambdaCell(AttentionCell):
     def _attn_input(self, lm_input, lm_output, final_output):
         return lm_output[:, self._size * 2:]
 
-    # def _lambda(self, state, att_outputs, lm_input):
-    #    with tf.variable_scope("Lambda"):
-    #        return tf.ones([tf.shape(state)[0], self._num_tasks])
-
-    #def _weighted_output(self, outputs, weights):
-    #    output = tf.tanh(tf.contrib.layers.linear(tf.concat(1, outputs), self._size))
-    #    output = tf.pad(output, [[0, 0], [0, self._size * 2]])
-    #    return output
+    def _lambda(self, state, att_outputs, lm_input):
+        with tf.variable_scope("Lambda"):
+            return tf.ones([tf.shape(state)[0], self._num_tasks])
 
     def _weighted_output(self, outputs, weights):
-        output = super(AttentionWithoutLambdaCell, self)._weighted_output(outputs, weights)  # batch x (size*2)
-        output = tf.pad(output, [[0, 0], [0, self._size*2]])
+        output = tf.tanh(tf.contrib.layers.linear(tf.concat(1, outputs), self._size))
+        output = tf.pad(output, [[0, 0], [0, self._size * 2]])
         return output
+
+    #def _weighted_output(self, outputs, weights):
+    #    output = super(AttentionWithoutLambdaCell, self)._weighted_output(outputs, weights)  # batch x (size*2)
+    #    output = tf.pad(output, [[0, 0], [0, self._size*2]])
+    #    return output
