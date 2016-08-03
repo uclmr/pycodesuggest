@@ -33,34 +33,53 @@ def test2():
         batch = 3
         size = 4
 
-        input = tf.constant([[[1, 2, 3, 4], [5, 6, 7, 8]],
-                             [[13, 14, 15, 16], [17, 18, 19, 20]],
-                             [[25, 26, 27, 28], [29, 30, 31, 32]]])
+        input = tf.constant([[[1.0, 1, 1, 1], [1, 1, 1, 1]],
+                             [[2, 2, 2, 2], [2, 2, 2, 2]],
+                             [[3, 3, 3, 3], [3, 3, 3, 3]]])
 
-        state = tf.constant([[1.1, 2.2, 3.3, 4.4],
-                             [5.5, 6.6, 7.7, 8.8],
-                             [9.9, 10.10, 11.11, 12.12]])
+        state = tf.constant([[1.1, 1.1, 1.1, 1.1],
+                             [2.2, 2.2, 2.2, 2.2],
+                             [3.3, 3.3, 3.3, 3.3]])
 
-        print(input.eval())
-        print(state.eval())
+        w = tf.ones([size, 1])
+
+        print("Input: %s" % input.eval())
+        print("State: %s " % state.eval())
+        print("w: %s" % w.eval())
 
         shaped_input = tf.reshape(input, [-1, size])
-        print(shaped_input.eval())
+        print("Shaped input: %s" % shaped_input.eval())
 
         state_tiled = tf.reshape(tf.tile(state, [1, k]), [-1, size])
-        print(state_tiled.eval())
+        print("Tiled state: %s" % state_tiled.eval())
 
+        M = shaped_input + state_tiled
+        print("M: %s " % M.eval())
+
+        mul = tf.matmul(M, w)
+        print("mul: %s" % mul.eval())
+
+        final = tf.reshape(mul, [-1, k])
+        print("final: %s" % final.eval())
 
 def test3():
     with tf.Session() as sess:
         k = 3
         batch = 4
         counts = tf.constant([[1], [3], [2], [4]])
+        counts = tf.minimum(counts, k)
         alpha = tf.constant([[0.0, 0.0, 1.0], [0, 5, -2], [0, 9, -9], [0, 0, 0]])
         print(alpha.eval())
-        print(tf.minimum(counts, k).eval())
-        alpha = tfutils.jagged_softmax(alpha, counts, k)
-        print(alpha.eval())
+        mask = tf.cast(tf.sign(tf.abs(alpha)), tf.bool)
+        print(mask.eval())
+        alpha2 = tf.select(mask, alpha, tf.ones([batch, k])*-100000000.0)
+        print(alpha2.eval())
+        sm = tf.nn.softmax(alpha2)
+        print(sm.eval())
+
+        alpha3 = tfutils.jagged_softmax(alpha, tf.ones([batch, k])*-100000000.0)
+        print("Alpha3: %s" % alpha3.eval())
+
 
 if __name__ == "__main__":
     test3()

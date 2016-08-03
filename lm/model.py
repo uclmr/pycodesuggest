@@ -159,6 +159,7 @@ class AttentionModel(BasicModel):
                                      [config.batch_size, config.seq_length, len(config.attention)], name="masks")
         self._max_attention = config.max_attention
         self._lambda_type = config.lambda_type
+        self._min_tensor = tf.ones([config.batch_size, self._max_attention]) * -1e-38
 
         super(AttentionModel, self).__init__(is_training, config)
 
@@ -172,7 +173,8 @@ class AttentionModel(BasicModel):
 
     def create_cell(self, size=None):
         cell = super(AttentionModel, self).create_cell()
-        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, self._num_attns, self._lambda_type)
+        cell = attention_rnn.AttentionCell(cell, self._max_attention, self.size, self._num_attns,
+                                           self._lambda_type, self._min_tensor)
         return cell
 
     def rnn(self, cell, inputs):
@@ -195,7 +197,8 @@ class AttentionOverOutputModel(AttentionModel):
 
     def create_cell(self, size=None):
         lstm = BasicModel.create_cell(self, size=self.size * 2)
-        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size, self._num_attns, self._lambda_type)
+        cell = attention_rnn.AttentionOverOutputCell(lstm, self._max_attention, self.size,
+                                                     self._num_attns, self._lambda_type, self._min_tensor)
         return cell
 
     def rnn(self, cell, inputs):
@@ -211,7 +214,7 @@ class AttentionWithoutLambdaModel(AttentionModel):
     def create_cell(self, size=None):
         lstm = BasicModel.create_cell(self, size=self.size * 3)
         cell = attention_rnn.AttentionWithoutLambdaCell(lstm, self._max_attention, self.size,
-                                                        self._num_attns, self._lambda_type)
+                                                        self._num_attns, self._lambda_type, self._min_tensor)
         return cell
 
     def rnn(self, cell, inputs):

@@ -4,7 +4,7 @@ from tfutils import jagged_softmax
 
 
 class AttentionCell(tf.nn.rnn_cell.RNNCell):
-    def __init__(self, cell, attn_length, size, num_attns, lambda_type):
+    def __init__(self, cell, attn_length, size, num_attns, lambda_type, min_tensor):
         if not isinstance(cell, tf.nn.rnn_cell.RNNCell):
             raise TypeError('The parameter cell is not an RNNCell.')
         if attn_length <= 0:
@@ -17,6 +17,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         self._num_tasks = num_attns + 1
         self._num_attns = num_attns
         self.lambda_type = lambda_type
+        self.min_tensor = min_tensor
 
     @property
     def state_size(self):
@@ -149,8 +150,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             m2 = tf.reshape(tf.tile(m2, [1, self._attn_length]), [-1, self._size])  # (batch*k, size)
             M = tf.tanh(m1 + m2)  # (batch*k, size)
             alpha = tf.reshape(tf.matmul(M, w), [-1, self._attn_length])  # (batch, k)
-            alpha = tf.nn.softmax(alpha)  # (batch, k)
-            # alpha = jagged_softmax(alpha, attn_counts, self._attn_length)
+            # alpha = tf.nn.softmax(alpha)  # (batch, k)
+            alpha = jagged_softmax(alpha, self.min_tensor)
             alpha_shaped = tf.expand_dims(alpha, 2)  # (batch, k, 1)
 
             attn_vec = tf.reduce_sum(attn_input * alpha_shaped, 1)
@@ -158,8 +159,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
 
 
 class AttentionOverOutputCell(AttentionCell):
-    def __init__(self, cell, attn_length, size, num_attns, lambda_type):
-        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_attns, lambda_type)
+    def __init__(self, cell, attn_length, size, num_attns, lambda_type, min_tensor):
+        super(AttentionOverOutputCell, self).__init__(cell, attn_length, size, num_attns, lambda_type, min_tensor)
 
     def _state(self, lm_output, state):
         return tf.contrib.layers.linear(tf.concat(1, state[-1]), self._size)
@@ -187,8 +188,8 @@ class AttentionOverOutputCell(AttentionCell):
 
 
 class AttentionWithoutLambdaCell(AttentionCell):
-    def __init__(self, cell, attn_length, size, num_attns, lambda_type):
-        super(AttentionWithoutLambdaCell, self).__init__(cell, attn_length, size, num_attns, lambda_type)
+    def __init__(self, cell, attn_length, size, num_attns, lambda_type, min_tensor):
+        super(AttentionWithoutLambdaCell, self).__init__(cell, attn_length, size, num_attns, lambda_type, min_tensor)
 
     def _state(self, lm_output, state):
         # Second partition of the lstm output is the "key" used to drive the attention mechanisms
