@@ -1,19 +1,14 @@
 import pickle
-
-import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 
-import tensorflow as tf
 import tempfile
-import numpy as np
 from matplotlib.colors import NoNorm
 
 import pyreader
 from Trainer import get_initial_state, construct_feed_dict, extract_results, get_evals
 from hooks import GeneratorHook, PerplexityHook, TopKAccuracyHook
 from pyreader import oov_id
-from tfrnn.batcher import PreBatched, QueuedSequenceBatcher
+from batcher import PreBatched, QueuedSequenceBatcher
 from tfrnn.util import load_model
 from utils import *
 

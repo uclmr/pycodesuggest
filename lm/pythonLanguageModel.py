@@ -15,7 +15,7 @@ import tempfile
 import datetime
 
 from Trainer import Trainer
-from tfrnn.batcher import QueuedSequenceBatcher, PreBatched
+from batcher import QueuedSequenceBatcher, PreBatched
 from tfrnn.hooks import SpeedHook, LossHook, SaveModelHook
 from hooks import PerplexityHook
 
@@ -70,7 +70,6 @@ flags.DEFINE_string("embedding_path", None, "Path to load embeddings from")
 flags.DEFINE_boolean("embedding_trainable", True, "Flag indicating whether the embeddings are trainable or not."
                                                   "Useful if embeddings are provided with embedding_path which should"
                                                   "not be updated during training")
-
 
 FLAGS = flags.FLAGS
 
@@ -213,7 +212,7 @@ flag_validations = {
     "attention": (lambda flags: flags.attention is None or all([f in ["full", "identifiers"] for f in flags.attention]),
                   "attention can only contain 'full' or 'identifiers', join using +"),
     "attention_variant": (lambda flags: flags.attention_variant is None or flags.attention_variant
-                                                                           in ["input", "output", "exlambda", "experimental"],
+                                                                        in ["input", "output", "exlambda", "keyvalue"],
                           "attention_variant must be 'input' or 'output' or 'exlambda' or 'experimental'"),
     "attention+variant": (lambda flags: not flags.attention or flags.attention and flags.attention_variant is not None,
                           "attention_variant parameter must be specified when using attention")
@@ -239,6 +238,9 @@ def print_flags(flags):
 def adjust_flags():
     if FLAGS.attention:
         FLAGS.attention = FLAGS.attention.split("+")
+        if "identifiers" in FLAGS.attention:
+            FLAGS.attention.extend(["identifiers"] * (len(astwalker.possible_types()) - 1))
+
 
 if __name__ == "__main__":
     adjust_flags()

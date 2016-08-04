@@ -15,9 +15,9 @@ class ModelBase(object):
         self.size = size = config.hidden_size
         self.vocab_size = vocab_size = config.vocab_size
 
-        self._input_data = input_data = tf.placeholder(tf.int64, [batch_size, seq_length], name="inputs")
-        self._targets = targets = tf.placeholder(tf.int64, [batch_size, seq_length], name="targets")
-        self._actual_lengths = tf.placeholder(tf.int64, [batch_size], name="actual_lengths")
+        self._input_data = input_data = tf.placeholder(tf.int32, [batch_size, seq_length], name="inputs")
+        self._targets = targets = tf.placeholder(tf.int32, [batch_size, seq_length], name="targets")
+        self._actual_lengths = tf.placeholder(tf.int32, [batch_size], name="actual_lengths")
 
         cell = self.create_cell()
 
@@ -207,7 +207,29 @@ class AttentionOverOutputModel(AttentionModel):
         return output, state
 
 
-class AttentionWithoutLambdaModel(AttentionModel):
+class AttentionKeyValueModel(AttentionModel):
+    """
+    Language model output is triple the size, with the first 3rd of the output being considered the language model
+    the second 3rd, the state that drives the attention mechanism
+    and the last 3rd the vector representations attended over
+    """
+
+    def __init__(self, is_training, config):
+        super(AttentionKeyValueModel, self).__init__(is_training, config)
+
+    def create_cell(self, size=None):
+        lstm = BasicModel.create_cell(self, size=self.size * 3)
+        cell = attention_rnn.AttentionKeyValueCell(lstm, self._max_attention, self.size,
+                                                   self._num_attns, self._lambda_type, self._min_tensor)
+        return cell
+
+    def rnn(self, cell, inputs):
+        output, state = super(AttentionKeyValueModel, self).rnn(cell, inputs)
+        output = tf.slice(output, [0, 0, 0], [-1, -1, self.size])
+        return output, state
+
+
+class AttentionWithoutLambdaModel(AttentionKeyValueModel):
     def __init__(self, is_training, config):
         super(AttentionWithoutLambdaModel, self).__init__(is_training, config)
 
@@ -216,8 +238,3 @@ class AttentionWithoutLambdaModel(AttentionModel):
         cell = attention_rnn.AttentionWithoutLambdaCell(lstm, self._max_attention, self.size,
                                                         self._num_attns, self._lambda_type, self._min_tensor)
         return cell
-
-    def rnn(self, cell, inputs):
-        output, state = super(AttentionWithoutLambdaModel, self).rnn(cell, inputs)
-        output = tf.slice(output, [0, 0, 0], [-1, -1, self.size])
-        return output, state

@@ -2,7 +2,7 @@ import os
 import pickle
 from glob import iglob
 
-from tfrnn.batcher import QueuedSequenceBatcher
+from batcher import QueuedSequenceBatcher
 
 
 def prebatch(data_path, config):

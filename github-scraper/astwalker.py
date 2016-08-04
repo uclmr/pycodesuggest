@@ -19,6 +19,10 @@ def possible_identifiers():
     return [key + str(i) for key in type_max_rands for i in range(type_max_rands[key])]
 
 
+def possible_types():
+    return [key for key in type_max_rands]
+
+
 class ASTWalker(astor.TreeWalk):
 
     def init_lists(self):

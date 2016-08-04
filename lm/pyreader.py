@@ -19,12 +19,12 @@ number_token = "§NUM§"
 
 
 class Container:
-    def __init__(self, inputs, targets, actual_lengths, var_flags):
+    def __init__(self, inputs, targets, actual_lengths, masks):
         self.inputs = inputs
         self.targets = targets
         self.actual_lengths = actual_lengths
         self.num_sequences = len(inputs)
-        self.var_flags = var_flags
+        self.masks = masks
 
 
 # Reads and tokensises all python files in the given path
@@ -91,9 +91,13 @@ def build_vocab(data, oov_threshold, force_include=None):
 
 def get_data(path, listfile, seq_length, word_to_id):
     all_data, def_positions = read_data(path, listfile, word_to_id)
-    def_positions = [[t[1] for t in file_positions] for file_positions in def_positions]
+    identifier_types = astwalker.possible_types()
+    num_masks = len(identifier_types)
+    def_positions = [[[t[1] for t in fp if t[0] == k] for k in identifier_types] for fp in def_positions]
     data = []
 
+    # Prevent indent and dedent tokens from being flagged as variables, which can occur because dedent
+    # in particular takes up no columns
     non_vars = [word_to_id[indent_token], word_to_id[dedent_token]]
 
     for j in range(len(all_data)):
@@ -103,24 +107,25 @@ def get_data(path, listfile, seq_length, word_to_id):
         num_sequences = math.ceil(len(filedata) / seq_length)
         input_data = np.zeros([num_sequences, seq_length]).astype("int64")
         targets = np.zeros([num_sequences, seq_length]).astype("int64")
-        var_flags_data = np.zeros([num_sequences, seq_length]).astype("bool")
+        masks_data = np.zeros([num_sequences, num_masks, seq_length]).astype("bool")
         actual_lengths = []
 
         for i in range(num_sequences):
             x = [t[0] for t in filedata[i * seq_length:(i + 1) * seq_length]]
             y = [t[0] for t in filedata[i * seq_length + 1:(i + 1) * seq_length + 1]]
-            var_flags = [t[1] in file_positions and t[0] not in non_vars
-                         for t in filedata[i * seq_length:(i + 1) * seq_length]]
+            masks = [[t[1] in fp and t[0] not in non_vars for fp in file_positions]
+                     for t in filedata[i * seq_length:(i + 1) * seq_length]]
+
             actual_length_x = len(x)
             actual_length_y = len(y)
 
             input_data[i, :actual_length_x] = x
             targets[i, :actual_length_y] = y
-            var_flags_data[i, :actual_length_x] = var_flags
+            masks_data[i, :, :actual_length_x] = np.transpose(masks)
 
             actual_lengths.append(actual_length_y)
 
-        container = Container(input_data, targets, actual_lengths, var_flags_data)
+        container = Container(input_data, targets, actual_lengths, masks_data)
         data.append(container)
 
     return data

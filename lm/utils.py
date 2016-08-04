@@ -41,19 +41,20 @@ def create_model(config, is_training):
         return AttentionModel(is_training=is_training, config=config)
     elif config.attention and config.attention_variant == "output":
         return AttentionOverOutputModel(is_training=is_training, config=config)
+    elif config.attention and config.attention_variant == "keyvalue":
+        return AttentionKeyValueModel(is_training=is_training, config=config)
     elif config.attention and config.attention_variant == "exlambda":
         return AttentionWithoutLambdaModel(is_training=is_training, config=config)
     else:
         return BasicModel(is_training=is_training, config=config)
 
 
-def attention_masks(attns, var_flags, length):
+def attention_masks(attns, masks, length):
     lst = []
     if "full" in attns:
         lst.append(np.ones([1, length]))
     if "identifiers" in attns:
-        # lst.append(np.array([container.var_flags[seq][0:length]]))
-        lst.append(np.array([var_flags[0:length]]))
+        lst.append(masks[:, 0:length])
 
     return np.transpose(np.concatenate(lst)) if lst else np.zeros([length, 0])
 

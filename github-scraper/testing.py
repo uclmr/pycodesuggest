@@ -1,3 +1,7 @@
-import astwalker
+import tensorflow as tf
 
-print(list(astwalker.possible_identifiers()))
+def main(_):
+    print("something")
+
+if __name__ == '__main__':
+    tf.app.run()
