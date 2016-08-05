@@ -193,6 +193,19 @@ class AttentionKeyValueCell(AttentionCell):
     def __init__(self, cell, attn_length, size, num_attns, lambda_type, min_tensor):
         super(AttentionKeyValueCell, self).__init__(cell, attn_length, size, num_attns, lambda_type, min_tensor)
 
+    @property
+    def state_size(self):
+        attn_sizes = [self._size * self._attn_length] * self._num_attns
+        alpha_sizes = [self._attn_length] * self._num_attns
+
+        size = (self._cell.state_size,  # Language model state
+                tuple(attn_sizes),  # Attention "memory"
+                tuple([1] * self._num_attns),  # Attention Count for each attention mechanism
+                tuple(alpha_sizes),  # Alpha vectors (distribution over attention memory)
+                self._num_tasks-1)  # Number of tasks for lambda
+
+        return size
+
     def _state(self, lm_output, state):
         # Second partition of the lstm output is the "key" used to drive the attention mechanisms
         return lm_output[:, self._size:self._size * 2]
@@ -223,9 +236,10 @@ class AttentionWithoutLambdaCell(AttentionKeyValueCell):
     def __init__(self, cell, attn_length, size, num_attns, lambda_type, min_tensor):
         super(AttentionWithoutLambdaCell, self).__init__(cell, attn_length, size, num_attns, lambda_type, min_tensor)
 
-    def _lambda(self, state, att_outputs, lm_input):
+    def _lambda(self, state, att_outputs, lm_input, num_tasks=None):
+        num_tasks = num_tasks or self._num_tasks
         with tf.variable_scope("Lambda"):
-            return tf.ones([tf.shape(state)[0], self._num_tasks])
+            return tf.ones([tf.shape(state)[0], num_tasks])
 
     def _weighted_output(self, lm_output, attn_outputs, weights):
         outputs = [lm_output]
