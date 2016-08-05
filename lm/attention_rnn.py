@@ -71,7 +71,7 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             outputs = [self._lm_output(lm_output)]
             outputs.extend(attn_outputs)
 
-            final_output = self._weighted_output(outputs, lmda)
+            final_output = self._weighted_output(lm_output, attn_outputs, lmda)
             new_attn_states = \
                 [self._attention_states(attn_inputs[i],
                                         attn_counts[i],
@@ -102,17 +102,20 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         '''
         return lm_input
 
-    def _weighted_output(self, outputs, weights):
+    def _weighted_output(self, lm_output, attn_outputs, weights):
+        outputs = [lm_output] if lm_output else []
+        outputs.extend(attn_outputs)
         packed = tf.pack(outputs)
         packed = tf.transpose(packed, [1, 2, 0])
         weights = tf.expand_dims(weights, 2)
         out = tf.batch_matmul(packed, weights)
         return tf.squeeze(out, [2])
 
-    def _lambda(self, state, att_outputs, lm_input):
+    def _lambda(self, state, att_outputs, lm_input, num_tasks=None):
+        num_tasks = num_tasks or self._num_tasks
         with tf.variable_scope("Lambda"):
             if self.lambda_type == "fixed":
-                return tf.ones([tf.shape(state)[0], self._num_tasks]) / self._num_tasks
+                return tf.ones([tf.shape(state)[0], num_tasks]) / num_tasks
             else:
                 lambda_state = []
                 if "state" in self.lambda_type:
@@ -123,8 +126,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
                     lambda_state.append(lm_input)
 
                 size = self._size * len(lambda_state)
-                w_lambda = tf.get_variable("W_lambda", [size, self._num_tasks])
-                b_lambda = tf.get_variable("b_lambda", [self._num_tasks])
+                w_lambda = tf.get_variable("W_lambda", [size, num_tasks])
+                b_lambda = tf.get_variable("b_lambda", [num_tasks])
                 state = tf.concat(1, lambda_state)
                 return tf.nn.softmax(tf.matmul(state, w_lambda) + b_lambda)
 
@@ -176,12 +179,12 @@ class AttentionOverOutputCell(AttentionCell):
         '''
         return lm_output[:, self._size:]
 
-    def _weighted_output(self, outputs, weights):
+    def _weighted_output(self, lm_output, attn_outputs, weights):
         '''
         Need to ensure that the output is of same size as the hidden state for dynamic rnn
         so just pad it to the correct size and split the actual output size later on
         '''
-        output = super(AttentionOverOutputCell, self)._weighted_output(outputs, weights)  # batch x (size*2)
+        output = super(AttentionOverOutputCell, self)._weighted_output(lm_output, attn_outputs, weights)  # batch x (size*2)
         output = tf.pad(output, [[0, 0], [0, self._size]])
         return output
 
@@ -201,12 +204,17 @@ class AttentionKeyValueCell(AttentionCell):
     def _attn_input(self, lm_input, lm_output, final_output):
         return lm_output[:, self._size * 2:]
 
-    def _weighted_output(self, outputs, weights):
+    def _lambda(self, state, att_outputs, lm_input, num_tasks=None):
+        # Distribution only over the attention mechanisms
+        return super(AttentionKeyValueCell, self)._lambda(state, att_outputs, lm_input, self._num_tasks-1)
+
+    def _weighted_output(self, lm_output, attn_outputs, weights):
         '''
         Need to ensure that the output is of same size as the hidden state for dynamic rnn
         so just pad it to the correct size and split the actual output size later on
         '''
-        output = super(AttentionKeyValueCell, self)._weighted_output(outputs, weights)  # batch x (size*2)
+        attn_weighted_output = super(AttentionKeyValueCell, self)._weighted_output(None, attn_outputs, weights)  # batch x (size*2)
+        output = tf.tanh(tf.contrib.layers.linear(tf.concat(1, [lm_output, attn_weighted_output]), self._size))
         output = tf.pad(output, [[0, 0], [0, self._size * 2]])
         return output
 
@@ -219,7 +227,9 @@ class AttentionWithoutLambdaCell(AttentionKeyValueCell):
         with tf.variable_scope("Lambda"):
             return tf.ones([tf.shape(state)[0], self._num_tasks])
 
-    def _weighted_output(self, outputs, weights):
+    def _weighted_output(self, lm_output, attn_outputs, weights):
+        outputs = [lm_output]
+        outputs.extend(attn_outputs)
         output = tf.tanh(tf.contrib.layers.linear(tf.concat(1, outputs), self._size))
         output = tf.pad(output, [[0, 0], [0, self._size * 2]])
         return output
