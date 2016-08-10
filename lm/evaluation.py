@@ -62,7 +62,7 @@ def run_tests(config, model_config, data_path, word_to_id):
 
         # perplexity = PerplexityHook(None, model, batcher)
         # perplexity(session, 1, 0, model.logits, 0, 0)
-        # accuracy = TopKAccuracyHook(None, model, batcher, [1, 5])
+        accuracy = TopKAccuracyHook(None, model, batcher, [1, 5])
         # accuracy(session, 1, 0, model.logits, 0, 0)
         if model.is_attention_model:
             vis = AttentionVisualiser(generator_model, word_to_id, data_path,

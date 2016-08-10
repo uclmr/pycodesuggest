@@ -81,5 +81,45 @@ def test3():
         print("Alpha3: %s" % alpha3.eval())
 
 
+def test4():
+    batch = 2
+    k = 3
+    size = 4
+
+    with tf.Session() as sess:
+        attn_input = tf.constant([[[0.0, 0, 0, 0], [0, 0, 0, 0], [1, 2, 3, 4]],
+                                  [[0, 0, 0, 0], [12, 13, 14, 15], [5, 4, 3, 2]]])  # batch * k * size
+        alpha = tf.constant([[0.0, 0, 5],
+                             [0, 2, 2]])
+
+        counts = tf.constant([[1.0], [2]])
+        alpha = tf.concat(1, [counts, alpha])
+        print(alpha.eval())
+        #counts = tf.unpack(counts)
+        #alpha_unpacked = list(zip(tf.unpack(alpha), counts))
+
+        def process(acc, current):
+            count = tf.cast(current[0], tf.int32)
+            current = tf.slice(current, [1], [-1])
+            max = tf.shape(current)[0]
+            sm = tf.expand_dims(tf.slice(current, [max - count], [-1]), 0)
+            sm = tf.nn.softmax(sm)
+            new = tf.concat(0, [tf.zeros([max-count]), tf.squeeze(sm, [0])])
+            return tf.concat(0, [acc, new])
+
+        lst = tf.foldl(process, alpha, tf.zeros([0]))
+        lst = tf.reshape(lst, [-1, 3])
+        print(lst.eval())
+
+def test5():
+    with tf.Session() as sess:
+        alpha = tf.constant([[0.0, 0, 5],
+                             [0, 2, 2]])
+
+        counts = tf.constant([[1.0], [2]])
+        sm = tfutils.jagged_softmax(alpha, counts, 3)
+
+        print(sm.eval())
+
 if __name__ == "__main__":
-    test3()
+    test5()

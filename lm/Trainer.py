@@ -76,17 +76,20 @@ def iterate_batch(evals, model, batcher, session, hook):
         for seq_batch in batcher.sequence_iterator(batch):
             feed_dict = construct_feed_dict(model, seq_batch, state, att_states, att_counts)
 
-            '''print("\nStep %d\n" % counter)
+            print("\nStep %d\n" % counter)
             print_feed_dict(feed_dict)
-            counter += 1'''
+            counter += 1
             results = session.run(evals, feed_dict=feed_dict)
-            results, state, att_states, att_counts, _, _ = extract_results(results, evals, num_evals, model)
+            results, state, att_states, att_counts, alpha_states, lambda_state = extract_results(results, evals, num_evals, model)
 
+            print("Alpha State:\n %s" % alpha_states)
+            print("Lambda State:\n %s" % lambda_state)
             hook(results, feed_dict[model.actual_lengths])
 
 
 def print_feed_dict(feed_dict):
-    for key in feed_dict:
+    keys = sorted(feed_dict.keys(), key=lambda k: k.name)
+    for key in keys:
         print("%s : %s" % (key.name, key._shape))
         print(feed_dict[key])
 

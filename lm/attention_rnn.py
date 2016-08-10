@@ -138,14 +138,12 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
         ])
 
         new_attn_input = tf.select(mask, new_attn_input, attn_input)
-        new_attn_count = tf.select(mask, attn_count + 1, attn_count)
+        new_attn_count = tf.select(mask, tf.minimum(attn_count + 1, self._attn_length), attn_count)
         return new_attn_input, new_attn_count
 
     def _attention(self, state, attn_input, attn_counts, scope):
         with tf.variable_scope(scope):
             w = tf.get_variable('w', [self._size, 1])  # (size, 1)
-            # W_input = tf.get_variable("W_input", [self._size, self._size])  # (size, size)
-            # W_state = tf.get_variable("W_state", [self._size, self._size])  # (size, size)
 
             attn_input_shaped = tf.reshape(attn_input, [-1, self._size])  # (batch, k, size) -> (batch*k, size)
             m1 = tf.contrib.layers.linear(attn_input_shaped, self._size)  # (batch*k, size)
@@ -153,7 +151,8 @@ class AttentionCell(tf.nn.rnn_cell.RNNCell):
             m2 = tf.reshape(tf.tile(m2, [1, self._attn_length]), [-1, self._size])  # (batch*k, size)
             M = tf.tanh(m1 + m2)  # (batch*k, size)
             alpha = tf.reshape(tf.matmul(M, w), [-1, self._attn_length])  # (batch, k)
-            alpha = jagged_softmax(alpha, self.min_tensor)
+            #alpha = jagged_softmax(alpha, attn_counts, self._attn_length)
+            alpha = tf.nn.softmax(alpha)
             alpha_shaped = tf.expand_dims(alpha, 2)  # (batch, k, 1)
 
             attn_vec = tf.reduce_sum(attn_input * alpha_shaped, 1)

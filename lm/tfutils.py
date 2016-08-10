@@ -99,23 +99,47 @@ def replace_matrix_row(matrix, index, row_vector, row_size=None):
                    shift_and_append,
                    replace)
 
-
 '''
+def process(acc, current):
+    count = tf.cast(current[0], tf.int32)
+    current = tf.slice(current, [1], [-1])
+    max = tf.shape(current)[0]
+    sm = tf.expand_dims(tf.slice(current, [max - count], [-1]), 0)
+    sm = tf.nn.softmax(sm)
+    return tf.concat(0, [tf.zeros([max-count]), tf.squeeze(sm, [0])])
+
+
 def jagged_softmax(input, counts, max):
-    counts = tf.minimum(tf.cast(tf.squeeze(counts, [1]), tf.int32), max)
-    inputs = tf.unpack(input)
-    for i in range(len(inputs)):
-        current = inputs[i]
-        sm = tf.expand_dims(tf.slice(current, [max - counts[i]], [-1]), 0)
-        sm = tf.nn.softmax(sm)
-        inputs[i] = tf.concat(0, [tf.zeros([max-counts[i]]), tf.squeeze(sm, [0])])
-    output = tf.pack(inputs)
+    counts = tf.cast(counts, tf.float32)
+    inputs = tf.concat(1, [counts, input])
+    output = tf.scan(process, inputs, tf.zeros([0]), back_prop=False)
     return output
 '''
 
 
-def jagged_softmax(input, min):
-    mask = tf.cast(tf.sign(tf.abs(input)), tf.bool)
+def jagged_softmax(input, counts, max):
+    max_iter = tf.shape(counts)[0]
+    counts = tf.reshape(counts, [-1])
+
+    def process(i, acc):
+        count = tf.squeeze(tf.cast(tf.slice(counts, [i], [1]), tf.int32))
+        current = tf.gather(input, i)
+        sm = tf.expand_dims(tf.slice(current, [max - count], [-1]), 0)
+        sm = tf.nn.softmax(sm)
+        output = tf.concat(0, [tf.zeros([max-count]), tf.squeeze(sm, [0])])
+        return [tf.add(i, tf.constant(1)),
+            tf.concat(0, [acc, output])]
+
+    def condition(i, _):
+        return i < max_iter
+
+    result = tf.while_loop(condition, process, [tf.constant(0), tf.zeros([0])])
+    return tf.reshape(result[1], [-1, max])
+
+
+'''
+def jagged_softmax(input, mask, min):
     masked = tf.select(mask, input, min)
     sm = tf.nn.softmax(masked)
     return sm
+'''

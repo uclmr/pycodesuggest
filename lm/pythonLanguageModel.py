@@ -206,7 +206,6 @@ mode_flags = {
 }
 
 flag_validations = {
-    "batch_size>1": (lambda flags: flags.batch_size > 1, "Batch size must be larger than 1"),
     "lambda_type": (lambda flags: any(f in flags.lambda_type for f in ["fixed", "state", "att", "input"]),
                     "lambda_type must be one of 'fixed', 'state' or 'att' or 'input'"),
     "attention": (lambda flags: flags.attention is None or all([f in ["full", "identifiers"] for f in flags.attention]),
